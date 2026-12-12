@@ -1,0 +1,158 @@
+"""Install the two T3 team skills for the local user. Python 3.10+, stdlib only."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+
+ROOT = Path(__file__).resolve().parent
+VERSION = (ROOT / "VERSION").read_text().strip()
+HOME = Path.home()
+DATA = HOME / ".local/share/t3-team"
+MANIFEST = DATA / "install.json"
+START = b"<!-- t3-team-skills begin -->"
+END = b"<!-- t3-team-skills end -->"
+SKILLS = ("t3-team", "t3-team-check")
+
+
+def source(name):
+    content = (ROOT / name).read_text(encoding="utf-8")
+    if os.name == "nt" and name.endswith(".md"):
+        # PowerShell does not expand a leading tilde in native command arguments.
+        content = re.sub(r"python3 -I ~/(\.local/share/t3-team/\w+\.py)",
+                         r'py -3 -I "$HOME/\1"', content)
+    return content.encode()
+
+
+def files(homes):
+    for name in ("session.py", "route.py", "workflow.md"):
+        yield DATA / name, source("core/" + name), False
+    for provider, path in homes.items():
+        base = Path(path)
+        for skill in SKILLS:
+            folder = "skills/" + skill + "/"
+            yield base / folder / "SKILL.md", source(folder + "SKILL.md"), False
+            if provider == "codex":
+                name = folder + "agents/openai.yaml"
+                yield base / name, source(name), False
+        instructions = "AGENTS.md" if provider == "codex" else "CLAUDE.md"
+        yield base / instructions, source("core/session-rules.md"), True
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def read(path):
+    if path.is_symlink():
+        raise ValueError(f"심볼릭 링크 대상은 자동 변경하지 않습니다. {path}")
+    return path.read_bytes() if path.exists() else None
+
+
+def write(path, content):
+    if content is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        f.write(content)
+    try:
+        if path.exists():
+            temp.chmod(stat.S_IMODE(path.stat().st_mode))
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def instructions(old, text, remove):
+    """Only edit the marked region. Accept the original standalone rules on first install."""
+    block = START + b"\n" + text.rstrip() + b"\n" + END + b"\n"
+    if START not in old and END not in old:
+        if remove:
+            return old
+        if old == text:
+            return block
+        return old + (b"\n" if old and not old.endswith(b"\n") else b"") + block
+    if old.count(START) != 1 or old.count(END) != 1 or old.index(START) > old.index(END):
+        raise ValueError("팀 지침의 시작과 끝 표시를 확인하세요.")
+    prefix, _, tail = old.partition(START)
+    suffix = tail.partition(END)[2].removeprefix(b"\r").removeprefix(b"\n")
+    return prefix + (b"" if remove else block) + suffix
+
+
+def configure(action, homes, previous):
+    remove = action == "uninstall"
+    changes, hashes = {}, {}
+    for path, content, shared in files(homes):
+        old = read(path)
+        if shared:
+            new = instructions(old or b"", content, remove) or None
+        else:
+            if old is not None and old != content and digest(old) != previous.get(str(path)):
+                raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
+            new = None if remove else content
+            hashes[str(path)] = digest(content)
+        if old != new:
+            changes[path] = (old, new)
+    manifest = {"version": VERSION, "homes": homes, "hashes": hashes}
+    encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+    current = read(MANIFEST)
+    updated = None if remove else encoded
+    if current != updated:
+        changes[MANIFEST] = (current, updated)
+    if action == "doctor":
+        if changes:
+            raise ValueError("설치본과 체크아웃이 다릅니다. " + ", ".join(map(str, changes)))
+        return
+
+    applied = []
+    try:
+        for path, (old, new) in changes.items():
+            write(path, new)
+            applied.append((path, old))
+            if read(path) != new:
+                raise OSError(f"설치 결과가 일치하지 않습니다. {path}")
+    except BaseException:
+        for path, old in reversed(applied):
+            write(path, old)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "doctor", "version", "uninstall"),
+                        default="install", nargs="?")
+    parser.add_argument("--provider", choices=("both", "codex", "claude"))
+    args = parser.parse_args()
+    installed = json.loads(read(MANIFEST) or b"{}")
+    if args.action == "version":
+        print("checkout", VERSION, "installed", installed.get("version", "none"))
+        return
+    if not installed and args.action != "install":
+        raise ValueError("설치 기록이 없습니다. 먼저 install.py를 실행하세요.")
+    homes = installed.get("homes", {})
+    if not homes:
+        for key, var, default in (("codex", "CODEX_HOME", ".codex"),
+                                  ("claude", "CLAUDE_CONFIG_DIR", ".claude")):
+            if args.provider in (None, "both", key):
+                homes[key] = str(Path(os.environ.get(var) or HOME / default).expanduser().resolve())
+    elif args.provider and set(homes) != ({"codex", "claude"} if args.provider == "both" else {args.provider}):
+        raise ValueError("대상 변경 전 기존 설치를 제거하세요.")
+    if args.action != "uninstall":
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "core"],
+                       cwd=ROOT, check=True)
+    configure(args.action, homes, installed.get("hashes", {}))
+    print(args.action, VERSION, "OK", ", ".join(homes))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))
