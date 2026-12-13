@@ -88,9 +88,11 @@ def instructions(old, text, remove):
     if remove:
         return old[:s] + old[e:]
     body = text.strip()
-    pattern = b"|".join(map(re.escape, (body, body.replace(b"\n", b"\r\n"))))
+    # A copy must occupy whole lines, or an edited sentence would be taken for ours and deleted.
+    pattern = (b"(?m)^(?:" + b"|".join(map(re.escape, (body, body.replace(b"\n", b"\r\n"))))
+               + rb")(?=\r?\n|\Z)")
     copies = [m for m in re.finditer(pattern, old) if m.end() <= s or m.start() >= e]
-    if len(copies) > 1 or (not copies and body.split(b"\n", 1)[0].rstrip(b"\r") in old[:s] + old[e:]):
+    if len(copies) != 1 and any(line in old[:s] + old[e:] for line in body.splitlines() if line):
         raise ValueError("표시 없는 팀 지침이 남아 있습니다. 수동 사본을 직접 지운 뒤 다시 실행하세요.")
     if copies:
         # Marked: drop the stray copy. Unmarked: swap it for an empty block filled below.
@@ -116,9 +118,15 @@ def configure(action, homes, previous):
             hashes[str(path)] = digest(content)
         if old != new:
             changes[path] = (old, new)
+    owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
     for name, expected in previous.items():
+        if name in hashes:
+            continue
         path = Path(name)
-        old = None if name in hashes else read(path)
+        real = path.resolve()  # also catches a symlinked folder that leads elsewhere
+        if real == MANIFEST.resolve() or not any(real.is_relative_to(root) for root in owned):
+            raise ValueError(f"설치 기록에 관리 범위 밖의 경로가 있어 중단합니다. {path}")
+        old = read(path)
         if old is None:
             continue
         if digest(old) != expected:

@@ -124,6 +124,12 @@ class Distribution(unittest.TestCase):
         self.command(sys.executable, "update.py", cwd=plain, fails=True)
         self.assertIn("독립된 Git 체크아웃", self.stderr)
         self.assertNotIn("Traceback", self.stderr)
+        self.env["GIT_DIR"] = str(parent / ".git")  # must not redirect the ZIP copy to the parent
+        self.command(sys.executable, "update.py", cwd=plain, fails=True)
+        self.assertIn("독립된 Git 체크아웃", self.stderr)
+        del self.env["GIT_DIR"]
+        self.assertEqual(self.command("git", "rev-parse", "HEAD", cwd=parent), before)
+        self.assertEqual(self.command("git", "branch", "--show-current", cwd=parent), b"main\n")
 
     def test_changed_home_is_rejected_but_uninstall_uses_record(self):
         self.command(sys.executable, "install.py")
@@ -166,6 +172,30 @@ class Distribution(unittest.TestCase):
         self.command(sys.executable, "install.py", "uninstall")
         self.assertFalse(stale.exists())
 
+    def test_recorded_path_outside_owned_folders_is_never_deleted(self):
+        self.command(sys.executable, "install.py")
+        clean = self.manifest()
+        notes = self.home / "docs/SKILL.md"
+        notes.parent.mkdir()
+        notes.write_bytes(b"private")
+        rules = self.codex / "AGENTS.md"
+        targets = [notes, rules, self.data / "install.json"]
+        if os.name != "nt":
+            (self.codex / "skills/linked").symlink_to(notes.parent, target_is_directory=True)
+            targets.append(self.codex / "skills/linked/SKILL.md")
+        for target in targets:
+            with self.subTest(target=target):
+                manifest = json.loads(json.dumps(clean))
+                manifest["hashes"][str(target)] = install.digest(target.read_bytes())
+                (self.data / "install.json").write_text(json.dumps(manifest))
+                kept = rules.read_bytes()
+                for action in ("install", "doctor", "uninstall"):
+                    self.command(sys.executable, "install.py", action, fails=True)
+                    self.assertIn("관리 범위 밖", self.stderr)
+                self.assertEqual(notes.read_bytes(), b"private")
+                self.assertEqual(rules.read_bytes(), kept)
+                self.assertTrue((self.codex / "skills/t3-team/SKILL.md").is_file())
+
     def test_manual_rules_are_folded_into_marked_block(self):
         pre, post = b"pre\n", b"tail\n"
         manual = pre + BODY + b"\n" + post
@@ -185,7 +215,9 @@ class Distribution(unittest.TestCase):
         self.assertEqual(install.instructions(folded, RULES, True), pre + post)
         title = BODY.split(b"\n")[0]
         for old in (title + b"\nchanged\n", manual + manual, manual + title + b"\n",
-                    stale_block + title + b"\n"):
+                    stale_block + title + b"\n", BODY + b" except here.\n",
+                    b"example: " + BODY + b"\nend\n", BLOCK + b"> " + BODY + b"\n",
+                    b"# My rules\n" + BODY.split(b"\n", 1)[1] + b"\n"):
             with self.assertRaises(ValueError):
                 install.instructions(old, RULES, False)
 
