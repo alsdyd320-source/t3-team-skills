@@ -244,8 +244,8 @@ class Distribution(unittest.TestCase):
         self.env = real
         for name in ("./session.py", "../t3-team/route.py"):  # other spellings of live files
             manifest = self.manifest()
-            target = self.data / name
-            manifest["hashes"][str(target)] = install.digest(target.read_bytes())
+            target = f"{self.data}/{name}"  # Path would normalize "./" away
+            manifest["hashes"][target] = install.digest(Path(target).read_bytes())
             (self.data / "install.json").write_text(json.dumps(manifest))
         self.command(sys.executable, "install.py")
         self.command(sys.executable, "install.py", "doctor")
@@ -253,6 +253,41 @@ class Distribution(unittest.TestCase):
             self.assertTrue((self.data / name).is_file())
         self.command(sys.executable, "install.py", "uninstall")
         self.assertFalse(self.data.exists() and any(self.data.iterdir()))
+
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_conflicting_records_and_shared_folders_are_refused(self):
+        # Two skills that resolve to one folder cannot both be installed.
+        (self.codex / "skills/t3-team").mkdir(parents=True)
+        (self.codex / "skills/t3-team-check").symlink_to(self.codex / "skills/t3-team",
+                                                         target_is_directory=True)
+        self.command(sys.executable, "install.py", fails=True)
+        self.assertIn("같은 위치", self.stderr)
+        self.assertFalse(self.data.exists())
+        (self.codex / "skills/t3-team-check").unlink()
+        # A second record of the same file with another hash must not unlock a user edit.
+        self.command(sys.executable, "install.py")
+        manifest = self.manifest()
+        (self.data / "session.py").write_bytes(b"mine")
+        manifest["hashes"][f"{self.data}/../t3-team/session.py"] = install.digest(b"mine")
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        for action in ("install", "doctor", "uninstall"):
+            self.command(sys.executable, "install.py", action, fails=True)
+        self.assertEqual((self.data / "session.py").read_bytes(), b"mine")
+
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_moved_home_behind_a_link_and_dotdot_paths(self):
+        self.command(sys.executable, "install.py")
+        moved = self.base / "moved codex"
+        self.codex.rename(moved)
+        self.codex.symlink_to(moved, target_is_directory=True)
+        self.command(sys.executable, "install.py")
+        self.command(sys.executable, "install.py", "doctor")
+        # "link/.." must be followed, not collapsed, when creating the temporary file.
+        (self.home / "child").mkdir()
+        (self.base / "hop").symlink_to(self.home / "child", target_is_directory=True)
+        install.write(self.base / "hop/../made/file", b"x")
+        self.assertEqual((self.home / "made/file").read_bytes(), b"x")
+        self.assertFalse((self.base / "made").exists())
 
     def test_manual_rules_are_folded_into_marked_block(self):
         pre, post = b"pre\n", b"tail\n"

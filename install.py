@@ -56,6 +56,7 @@ def read(path):
 
 
 def write(path, content):
+    path = path.resolve()  # tempfile would collapse "link/.." without following the link
     if content is None:
         path.unlink(missing_ok=True)
         return
@@ -110,8 +111,10 @@ def configure(action, homes, previous):
     # Compare real paths: the same file can be spelled through a symlinked home, and a
     # symlinked folder can lead outside the folders this installer owns.
     owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
-    recorded = {Path(name).resolve(): value for name, value in previous.items()}
-    current, kept = set(), {MANIFEST.resolve()}
+    recorded, current, kept = {}, {}, {MANIFEST.resolve()}
+    for name, value in previous.items():
+        if recorded.setdefault(Path(name).resolve(), value) != value:
+            raise ValueError(f"설치 기록에 같은 파일의 해시가 서로 다르게 적혀 있어 중단합니다. {name}")
 
     def inside(path):
         real = path.resolve()
@@ -120,13 +123,14 @@ def configure(action, homes, previous):
         return real
 
     for path, content, shared in files(homes):
+        real = None if shared else inside(path)  # before reading anything through a stray link
         old = read(path)
         if shared:
             kept.add(path.resolve())
             new = instructions(old or b"", content, remove) or None
         else:
-            real = inside(path)
-            current.add(real)
+            if current.setdefault(real, content) != content:
+                raise ValueError(f"서로 다른 파일이 같은 위치를 가리켜 중단합니다. {path}")
             if old is not None and old != content and digest(old) != recorded.get(real):
                 raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
             new = None if remove else content
@@ -164,7 +168,10 @@ def configure(action, homes, previous):
                 raise OSError(f"설치 결과가 일치하지 않습니다. {path}")
     except BaseException:
         for path, old in reversed(applied):
-            write(path, old)
+            try:
+                write(path, old)
+            except OSError:
+                pass  # keep restoring the rest
         raise
 
 
@@ -191,7 +198,7 @@ def main():
         for key, path in homes.items():
             var = ENV[key][0]
             now = os.environ.get(var)
-            if now and str(Path(now).expanduser().resolve()) != path:
+            if now and Path(now).expanduser().resolve() != Path(path).resolve():
                 raise ValueError(f"{key} 설치 경로가 바뀌었습니다. 기록: {path}, 현재 {var}: {now}. "
                                  f"기존 설치를 uninstall한 뒤 다시 install하거나 {var}를 해제하거나 원래 값으로 되돌리세요.")
     if args.action != "uninstall":
