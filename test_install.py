@@ -677,6 +677,27 @@ class Distribution(unittest.TestCase):
                         for path in (moved, self.base / "kept"):
                             shutil.rmtree(path, ignore_errors=True)
 
+    def test_merged_homes_are_recorded_by_their_real_folder(self):
+        if os.name == "nt":  # symlinks need extra rights on Windows
+            return
+        one, two = self.base / "one", self.base / "two"
+        two.mkdir()
+        (two / "AGENTS.md").write_bytes(b"personal\n")
+        self.env["CODEX_HOME"] = str(two)
+        self.main("install", "--codex-home", str(one), "--codex-home", str(two))
+        one.rename(self.base / "moved")
+        one.symlink_to(two, target_is_directory=True)
+        self.main("install")
+        self.main("doctor")
+        self.assertEqual(self.manifest()["homes"]["codex"], str(two))
+        one.unlink()  # the link that was recorded first
+        self.main("doctor")
+        self.main("uninstall", "--codex-home", str(two))
+        self.main("uninstall")
+        self.assertEqual({path: data for path, data in self.snapshot().items()
+                          if not path.is_relative_to(self.base / "moved")},
+                         {two / "AGENTS.md": b"personal\n"})
+
     def test_home_that_became_a_link_keeps_its_place_in_the_record(self):
         if os.name == "nt":  # symlinks need extra rights on Windows
             return
@@ -692,12 +713,21 @@ class Distribution(unittest.TestCase):
         self.main("install")
         manifest = self.manifest()
         manifest["rules"][str(rules)] = {"created": "false", "padded": "false"}
+        if os.name != "nt":  # a record that nothing uses, with a path that cannot be resolved
+            (self.base / "loop").symlink_to("loop")
+            manifest["rules"][str(self.base / "loop/AGENTS.md")] = {"created": False, "padded": False}
         (self.data / "install.json").write_text(json.dumps(manifest))
         self.main("uninstall")
         self.assertEqual(self.snapshot(), {rules: b""})
 
     def test_home_behind_a_broken_link_is_refused(self):
         self.refused("없는 폴더", "install", "--codex-home", str(self.base / "missing/../target"))
+        (self.base / "file").write_bytes(b"")
+        self.env["CODEX_HOME"] = str(self.base / "file/../target")
+        self.refused("없는 폴더", "install")
+        self.refused("없는 폴더", "install", "--codex-home", self.env["CODEX_HOME"])
+        (self.base / "file").unlink()
+        self.env["CODEX_HOME"] = str(self.codex)
         if os.name == "nt":  # symlinks need extra rights on Windows
             return
         link = self.base / "link"

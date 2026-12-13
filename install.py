@@ -84,7 +84,7 @@ def base(path):
     missing folder: what is installed at the place it resolves to stays out of reach through it."""
     path = path.expanduser()
     if any(part.is_symlink() and not part.exists() for part in (path, *path.parents)) or any(
-            name == ".." and not Path(*path.parts[:at]).exists() for at, name in enumerate(path.parts)):
+            name == ".." and not Path(*path.parts[:at]).is_dir() for at, name in enumerate(path.parts)):
         raise ValueError(f"끊어진 링크나 없는 폴더를 거치는 경로라서 중단합니다. {path}")
     return reach(path)
 
@@ -297,11 +297,14 @@ def main():
     found = {}  # (provider, real path): the home as recorded, so that no real home is listed twice
     merged = set()  # real homes that several recorded homes have come to share
     for key, home in before:
-        if found.setdefault((key, home.resolve()), home) != home:
-            merged.add(home.resolve())
-    # No record says which of those homes the rules file there came from: keep what is in it.
-    rules = {name: record for name, record in installed.get("rules", {}).items()
-             if Path(name).parent.resolve() not in merged}
+        real = home.resolve()
+        if found.setdefault((key, real), home) != home:
+            merged.add(real)
+            found[key, real] = real  # not one of the spellings: any of them may be a link that goes away
+    rules = installed.get("rules", {})
+    if merged:  # no record says which of those homes the rules file there came from: keep what is in it
+        rules = {name: record for name, record in rules.items()
+                 if Path(name).parent.resolve() not in merged}
     asked = [(key, path) for key, paths in given.items() for path in paths]
     for pair in asked:
         if before and args.action == "uninstall" and pair not in found:
