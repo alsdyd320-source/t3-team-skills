@@ -452,7 +452,7 @@ class Distribution(unittest.TestCase):
 
     def test_rules_file_without_a_record_keeps_previous_behavior(self):
         rules = self.codex / "AGENTS.md"
-        for old, left in ((b"mine", b"mine\n"), (b"", None)):
+        for old, left in ((b"mine", b"mine\n"), (b"", b"")):  # the user's empty file stays
             with self.subTest(old=old):
                 rules.write_bytes(old)
                 self.main("install")
@@ -614,14 +614,55 @@ class Distribution(unittest.TestCase):
         self.refused("관리 범위 밖", "uninstall", "--codex-home", str(self.codex))
         self.refused("관리 범위 밖", "uninstall")
 
-    def test_empty_rules_file_without_a_region_is_kept(self):
+    def test_empty_rules_file_without_a_record_of_its_creation_is_kept(self):
         self.main("install")
         manifest = self.manifest()
         del manifest["rules"]  # as v1.0.1 and older recorded it
         (self.data / "install.json").write_text(json.dumps(manifest))
-        (self.codex / "AGENTS.md").write_bytes(b"")
+        (self.codex / "AGENTS.md").write_bytes(b"")  # no region left either
         self.main("uninstall")
-        self.assertEqual(self.snapshot(), {self.codex / "AGENTS.md": b""})
+        self.assertEqual(self.snapshot(), {self.codex / "AGENTS.md": b"", self.claude / "CLAUDE.md": b""})
+
+    def test_record_without_homes_is_refused(self):
+        self.main("install")
+        manifest = self.manifest()
+        del manifest["homes"]
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        for args in (("uninstall", "--codex-home", str(self.codex)), ("uninstall",),
+                     ("install",), ("doctor",)):
+            self.refused("홈 목록이 없어", *args)
+
+    def test_recorded_home_that_became_a_link_to_another(self):
+        if os.name == "nt":  # symlinks need extra rights on Windows
+            return
+        other, moved = self.base / "codex b", self.base / "moved"
+        other.mkdir()
+        for first, second in ((None, b""), (b"no newline", b"personal\n")):
+            with self.subTest(second=second):
+                if first is not None:
+                    (self.codex / "AGENTS.md").write_bytes(first)
+                (other / "AGENTS.md").write_bytes(second)
+                self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
+                self.codex.rename(moved)
+                self.codex.symlink_to(other, target_is_directory=True)
+                kept = {path: data for path, data in self.snapshot().items()
+                        if path.is_relative_to(moved)}
+                self.main("uninstall", "--codex-home", str(self.codex))
+                self.main("doctor")
+                self.assertEqual(self.manifest()["homes"], {"claude": str(self.claude)})
+                self.main("uninstall")
+                self.assertEqual(self.snapshot(), {**kept, other / "AGENTS.md": second})
+                self.codex.unlink()
+                shutil.rmtree(moved)
+                self.codex.mkdir()
+
+    def test_home_behind_a_broken_link_is_refused(self):
+        if os.name == "nt":  # symlinks need extra rights on Windows
+            return
+        link = self.base / "link"
+        link.symlink_to("missing/../target", target_is_directory=True)
+        for home in (link, link / "sub"):
+            self.refused("끊어진 링크", "install", "--codex-home", str(home))
 
     def test_remaining_home_cannot_keep_skills_in_a_removed_home(self):
         if os.name == "nt":  # symlinks need extra rights on Windows

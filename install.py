@@ -79,6 +79,15 @@ def reach(path):
     return real
 
 
+def base(path):
+    """Real location of a home, refused behind a link that leads nowhere: what is installed
+    at the place the link resolves to may still be out of reach through the link."""
+    path = path.expanduser()
+    if any(part.is_symlink() and not part.exists() for part in (path, *path.parents)):
+        raise ValueError(f"끊어진 링크가 있는 경로라서 중단합니다. {path}")
+    return reach(path)
+
+
 def locate(path):
     """Real location of a file. Reads and writes both go through it, so they see one file."""
     if path.is_symlink():
@@ -183,8 +192,8 @@ def configure(action, homes, previous, rules, gone=None):
             before, record = old or b"", rules.get(str(path), {})
             new = instructions(before, content, remove, record.get("padded", False))
             if remove:
-                # An empty file that held no region is not ours, whatever the record says.
-                if not new and (old is None or old and record.get("created", True)):
+                # Without a record that this installer created the file, an empty one stays.
+                if not new and (old is None or old and record.get("created", False)):
                     new = None
             elif START not in before:  # first insertion: note what uninstall has to undo
                 record = {"created": old is None,
@@ -271,17 +280,22 @@ def main():
             raise ValueError(f"--provider {args.provider}와 --{key}-home은 함께 쓸 수 없습니다.")
         if not all(paths):  # an unset shell variable would otherwise mean the current folder
             raise ValueError(f"--{key}-home 경로가 비어 있습니다.")
-        given[key] = [reach(Path(path).expanduser()) for path in paths]
+        given[key] = [base(Path(path)) for path in paths]
     before = list(places(installed.get("homes", {})))
     recorded = {key for key, _ in before}
+    if installed and not before:  # the defaults of a first install would guess at what is there
+        raise ValueError(f"설치 기록에 홈 목록이 없어 중단합니다. {MANIFEST}을 복구하거나, "
+                         "지운 뒤 처음 설치할 때와 같은 방법으로 다시 설치하세요.")
     if not before:
         for key, (var, default) in ENV.items():
             if not given[key] and args.provider in (None, "both", key):
-                given[key] = [reach(Path(os.environ.get(var) or HOME / default).expanduser())]
+                given[key] = [base(Path(os.environ.get(var) or HOME / default))]
     elif args.provider and recorded != ({"codex", "claude"} if args.provider == "both" else {args.provider}):
         raise ValueError("대상 변경 전 기존 설치를 제거하세요.")
     found = {}  # (provider, real path): the home as recorded, so that no real home is listed twice
-    for key, home in before:
+    # A recorded home that has since become a link to another one gives way to that one,
+    # whose record describes the rules file they now share.
+    for key, home in sorted(before, key=lambda pair: pair[1] != pair[1].resolve()):
         found.setdefault((key, home.resolve()), home)
     asked = [(key, path) for key, paths in given.items() for path in paths]
     for pair in asked:
