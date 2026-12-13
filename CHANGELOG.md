@@ -6,7 +6,10 @@
 - 한쪽 제공사만 쓰는 환경 지원: 같은 계열 검토자를 고르고 출력에 `same_family` 표시
 - `route.py --providers`, `--show-config` 추가
 - 여러 계정 설치: `--codex-home`, `--claude-home`으로 추가하고 계정 하나만 제거 가능
-- 환경 변수가 기록에 없는 계정을 가리키면 추가 방법 안내
+- 환경 변수가 설치 대상이 아닌 계정을 가리키면 첫 설치에서도 멈추고 추가 방법 안내
+- Gemini가 쓴 변경은 Codex가 없으면 Claude가 검토
+- 설정 파일에서 중복된 제공사와 앞뒤에 공백이 있는 모델 ID 거부
+- GitHub Actions로 Linux와 Windows에서 자동 테스트
 
 ## v1.0.2
 

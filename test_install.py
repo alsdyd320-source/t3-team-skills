@@ -531,42 +531,68 @@ class Distribution(unittest.TestCase):
         self.main("uninstall", "--codex-home", str(self.codex), "--claude-home", str(self.claude))
         self.assertEqual(self.snapshot(), {other / "AGENTS.md": b"mine\r\n"})
 
-    def test_partial_uninstall_leaves_other_homes_as_they_are(self):
-        other = self.codex / "accounts/b"  # inside the home that is removed first
+    def test_partial_uninstall_installs_the_remaining_homes_again(self):
+        other = self.codex / "accounts/b"  # inside the home that is removed
         self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
         manifest = self.manifest()
         stale = self.codex / "skills/old/SKILL.md"
         stale.parent.mkdir()
         stale.write_bytes(b"old")
-        # The other homes hold an older version and an edit: not this command's business.
-        manifest["version"] = "1.0.1"
-        manifest["hashes"][str(stale)] = install.digest(b"old")
+        manifest["version"] = "1.0.1"  # what an older version left behind
+        for path in (stale, self.data / "workflow.md"):
+            path.write_bytes(b"old")
+            manifest["hashes"][str(path)] = install.digest(b"old")
         (self.data / "install.json").write_text(json.dumps(manifest))
-        (self.data / "workflow.md").write_bytes(b"older")
-        (other / "skills/t3-team/SKILL.md").write_bytes(b"edited")
-        before = self.snapshot()
+        skill = other / "skills/t3-team/SKILL.md"
+        kept = skill.read_bytes()
+        skill.write_bytes(b"edited")
+        self.refused("보존", "uninstall", "--codex-home", str(self.codex))
+        skill.write_bytes(kept)
         self.main("uninstall", "--codex-home", str(self.codex))
-        after = self.snapshot()
-        self.assertEqual(after, {path: before[path] if path.name != "install.json" else after[path]
-                                 for path in before if path.is_relative_to(other)
-                                 or not path.is_relative_to(self.codex)})
+        self.env["CODEX_HOME"] = str(other)  # the variable may not name a home that is gone
+        self.main("doctor")
+        self.assertEqual([path for path in self.snapshot()
+                          if path.is_relative_to(self.codex) and not path.is_relative_to(other)], [])
         rest = self.manifest()
-        self.assertEqual((rest["version"], rest["homes"]["codex"]), ("1.0.1", str(other)))
-        self.assertEqual(rest["hashes"], {
-            name: value for name, value in manifest["hashes"].items()
-            if not Path(name).is_relative_to(self.codex / "skills")})
+        self.assertEqual((rest["version"], rest["homes"]["codex"]), (install.VERSION, str(other)))
         self.assertEqual(set(rest["rules"]), {str(other / "AGENTS.md"), str(self.claude / "CLAUDE.md")})
+        self.main("uninstall")
+        self.assertEqual(self.snapshot(), {})
+
+    def test_record_cannot_claim_the_rules_file_of_a_removed_home(self):
+        other = self.codex / "skills/sub"  # a home inside the skills folder of another
+        other.mkdir(parents=True)
+        (other / "AGENTS.md").write_bytes(b"mine\n")
+        self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
+        record, saved = self.data / "install.json", self.manifest()
+        # Another spelling of the rules file, with the hash it has once the region is gone.
+        forged = json.loads(json.dumps(saved))
+        forged["hashes"][str(other / "skills/../AGENTS.md")] = install.digest(b"mine\n")
+        record.write_text(json.dumps(forged))
+        for home in (other, self.codex):
+            self.refused("관리 범위 밖", "uninstall", "--codex-home", str(home))
+        record.write_text(json.dumps(saved))
+        self.main("uninstall", "--codex-home", str(other))
+        self.main("doctor")
+        self.assertEqual(self.manifest()["homes"]["codex"], str(self.codex))
+        self.assertEqual((other / "AGENTS.md").read_bytes(), b"mine\n")
+        self.main("uninstall")
+        self.assertEqual(self.snapshot(), {other / "AGENTS.md": b"mine\n"})
 
     def test_partial_uninstall_keeps_files_shared_with_another_home(self):
         # Codex and Claude in one folder: only the Codex metadata and rules go.
         self.env["CLAUDE_CONFIG_DIR"] = str(self.codex)
-        self.main("install")
-        self.main("uninstall", "--codex-home", str(self.codex))
-        self.main("doctor")
-        self.assertFalse((self.codex / "AGENTS.md").exists())
-        self.assertFalse((self.codex / "skills/t3-team/agents/openai.yaml").exists())
-        self.main("uninstall")
-        self.assertEqual(self.snapshot(), {})
+        for gone, rules in (("codex", "AGENTS.md"), ("claude", "CLAUDE.md")):
+            with self.subTest(gone=gone):
+                self.main("install")
+                self.main("uninstall", f"--{gone}-home", str(self.codex))
+                self.main("doctor")
+                self.assertFalse((self.codex / rules).exists())
+                self.assertTrue((self.codex / "skills/t3-team/SKILL.md").is_file())
+                self.assertEqual((self.codex / "skills/t3-team/agents/openai.yaml").exists(),
+                                 gone == "claude")
+                self.main("uninstall")
+                self.assertEqual(self.snapshot(), {})
         if os.name == "nt":  # symlinks need extra rights on Windows
             return
         # Two accounts sharing one skills folder, whichever of them really holds it.
@@ -608,7 +634,9 @@ class Distribution(unittest.TestCase):
         for action in ("install", "doctor"):
             self.refused(f'--codex-home "{re.escape(str(other))}"', action)
         self.refused("설치 경로가 바뀌었습니다", "install", "--codex-home", str(self.base / "c"))
-        self.main("install", "--codex-home", str(other))
+        self.main("uninstall")
+        self.refused("설치 경로가 바뀌었습니다", "install", "--codex-home", str(self.codex))  # first install
+        self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
         for home in (other, self.codex):
             self.env["CODEX_HOME"] = str(home)
             self.main("install")

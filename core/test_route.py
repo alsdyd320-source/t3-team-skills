@@ -205,6 +205,18 @@ class Routing(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No reviewer"):
             route("docs", mode="check", config=config)
 
+    def test_neon_author_is_reviewed_by_either_other_family(self):
+        for providers, kind, slug in ((["antigravity", "claudeAgent"], "docs", "claude-sonnet-5-5"),
+                                      (["claudeAgent"], "docs", "claude-sonnet-5-5"),
+                                      (["claudeAgent"], "risk", "claude-fable-5-2"),
+                                      (["codex", "claudeAgent"], "docs", "gpt-6.2-sol")):
+            with self.subTest(providers=providers, kind=kind):
+                worker = None if "antigravity" in providers or kind != "docs" else "sonnet"
+                r = route(kind, mode="check", worker=worker, author="neon",
+                          config={"providers": providers})
+                self.assertEqual(r["review"]["target"]["model"], slug)
+                self.assertNotIn("same_family", r["review"])
+
     def test_same_model_reviewer_when_model_ids_match(self):
         config = {"providers": ["codex"], "models": {"sol": "custom", "astra": "custom"}}
         r = route("feature", mode="check", config=config)
@@ -222,6 +234,8 @@ class Routing(unittest.TestCase):
             ({"providers": []}, "providers"),
             ({"providers": "codex"}, "providers"),
             ({"providers": ["other"]}, "other"),
+            ({"providers": ["codex", "codex"]}, "more than once"),
+            ({"models": {"sol": " gpt-6.2-sol"}}, "models.sol"),
             ({"models": []}, "models"),
             ({"models": {"other": ""}}, "other"),
             ({"models": {"sol": ""}}, "models.sol"),

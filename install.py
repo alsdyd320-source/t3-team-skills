@@ -146,31 +146,15 @@ def instructions(old, text, remove, padded=False):
     return old + pad + block
 
 
-def without(installed, gone, left):
-    """The manifest for the left homes once the gone ones are removed. The rest stays as it is."""
-    stay = {str(path) for path, _, _ in files(left)}  # Codex and Claude can share one home
-    drop = {str(path) for path, _, _ in files(gone)}
-    for _, home in places(gone):  # also files that only another version installed
-        drop.update(name for name in installed.get("hashes", {})
-                    if Path(name).is_relative_to(home / "skills"))
-    return {**installed, "homes": left,
-            **{key: {name: value for name, value in installed.get(key, {}).items()
-                     if name in stay or name not in drop} for key in ("hashes", "rules")}}
-
-
-def configure(action, homes, previous, rules, rest=None):
-    """homes, previous and rules cover what to act on. rest: the manifest of the homes that a
-    partial uninstall leaves alone."""
-    remove = action == "uninstall"
+def configure(action, homes, previous, rules, gone=None):
+    """gone: homes that a partial uninstall takes out while homes stay installed. Their rules
+    files lose the region here; their other files go the way of any file no longer installed."""
+    gone = gone or {}
     changes, hashes, placed = {}, {}, {}
     # Compare real paths: the same file can be spelled through a symlinked home, and a
     # symlinked folder can lead outside the folders this installer owns.
-    left = rest["homes"] if rest else {}
     owned = [DATA.resolve()] + [(home / "skills").resolve()
-                                for _, home in (*places(homes), *places(left))]
-    # Files that the remaining homes use, possibly through a shared skills folder.
-    held = {Path(name).resolve() for name in (*rest["hashes"], *(f[0] for f in files(left)))} \
-        if rest else set()
+                                for _, home in (*places(homes), *places(gone))]
     manifest_at = locate(MANIFEST)
     recorded, current, kept = {}, {}, {manifest_at}
     spelled = {manifest_at: [MANIFEST]}  # every given path that must reach a written file
@@ -184,10 +168,12 @@ def configure(action, homes, previous, rules, rest=None):
             raise ValueError(f"관리 범위 밖의 경로라서 중단합니다. {path}")
         return real
 
-    for path, content, shared in files(homes):
-        if path.resolve() in held:
-            continue
+    targets = [(*target, action == "uninstall") for target in files(homes)]
+    targets += [(*target, True) for target in files(gone) if target[2]]
+    for path, content, shared, remove in targets:
         real = locate(path) if shared else inside(path)  # before reading through a stray link
+        if shared and real in kept:
+            continue  # a home that stays already owns this rules file
         spelled.setdefault(real, []).append(path)
         old = read(real)
         if shared:
@@ -200,7 +186,7 @@ def configure(action, homes, previous, rules, rest=None):
             elif START not in before:  # first insertion: note what uninstall has to undo
                 record = {"created": old is None,
                           "padded": new.startswith((before + b"\n", before + b"\r\n"))}
-            if record:
+            if record and not remove:
                 placed[str(path)] = record
         else:
             if current.setdefault(real, content) != content:
@@ -213,7 +199,7 @@ def configure(action, homes, previous, rules, rest=None):
             changes[real] = (old, new)
     for name, expected in previous.items():
         path = Path(name)
-        if path.resolve() in current or path.resolve() in held:
+        if path.resolve() in current:
             continue
         real = inside(path)
         spelled.setdefault(real, []).append(path)
@@ -223,10 +209,10 @@ def configure(action, homes, previous, rules, rest=None):
         if digest(old) != expected:
             raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
         changes[real] = (old, None)  # no longer installed by this checkout
-    manifest = rest or {"version": VERSION, "homes": homes, "hashes": hashes, "rules": placed}
+    manifest = {"version": VERSION, "homes": homes, "hashes": hashes, "rules": placed}
     encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
     saved = read(manifest_at)
-    updated = None if remove and not rest else encoded
+    updated = None if action == "uninstall" else encoded
     if saved != updated:
         changes[manifest_at] = (saved, updated)
     if action == "doctor":
@@ -298,24 +284,25 @@ def main():
     if args.action != "uninstall":
         for key, (var, _) in ENV.items():
             now = os.environ.get(var)
-            if key in recorded and now and (key, Path(now).expanduser().resolve()) not in found:
-                known = ", ".join(str(home) for (name, _), home in found.items() if name == key)
-                raise ValueError(f"{key} 설치 경로가 바뀌었습니다. 기록: {known}, 현재 {var}: {now}. "
+            known = ", ".join(str(home) for (name, _), home in found.items() if name == key)
+            if known and now and (key, Path(now).expanduser().resolve()) not in found:
+                raise ValueError(f"{key} 설치 경로가 바뀌었습니다. 설치 대상: {known}, 현재 {var}: {now}. "
                                  f'이 계정에도 설치하려면 install.py --{key}-home "{now}"로 추가하세요. '
                                  f"아니면 {var}를 해제하거나 기록된 경로로 되돌리세요.")
-    hashes, rest = installed.get("hashes", {}), None
     left = {pair: home for pair, home in found.items() if pair not in asked}
+    gone = None
     if args.action == "uninstall" and asked and left:
-        found = {pair: home for pair, home in found.items() if pair in asked}
-        rest = without(installed, pack(found), pack(left))
-        hashes = {name: value for name, value in hashes.items() if name not in rest["hashes"]}
+        # The homes that stay are installed again from this checkout, minus the asked ones.
+        gone, found = pack({pair: found[pair] for pair in found if pair in asked}), left
     homes = pack(found)
-    if args.action != "uninstall":
+    if args.action != "uninstall" or gone:
         subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "core"],
                        cwd=ROOT, check=True)
-    configure(args.action, homes, hashes, installed.get("rules", {}), rest)
+    configure("install" if gone else args.action, homes, installed.get("hashes", {}),
+              installed.get("rules", {}), gone)
     print(args.action, VERSION, "OK", ", ".join(
-        key if isinstance(paths, str) else f"{key} x{len(paths)}" for key, paths in homes.items()))
+        key if isinstance(paths, str) else f"{key} x{len(paths)}"
+        for key, paths in (gone or homes).items()))
 
 
 if __name__ == "__main__":

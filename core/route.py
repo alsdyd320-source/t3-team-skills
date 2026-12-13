@@ -39,14 +39,16 @@ def validate_config(config):
     for provider in providers:
         if provider not in DEFAULT_CONFIG["providers"]:
             raise ValueError(f"providers contains an unknown provider ID: {provider!r}.")
+        if providers.count(provider) > 1:
+            raise ValueError(f"providers lists {provider!r} more than once.")
     models = config["models"]
     if not isinstance(models, dict):
         raise ValueError("models must be an object keyed by model role.")
     for role, slug in models.items():
         if role not in MODELS:
             raise ValueError(f"models contains an unknown role: {role!r}.")
-        if not isinstance(slug, str) or not slug.strip():
-            raise ValueError(f"models.{role} must be a nonempty model ID string.")
+        if not isinstance(slug, str) or not slug or slug != slug.strip():
+            raise ValueError(f"models.{role} must be a model ID string without surrounding spaces.")
     return config
 
 
@@ -114,6 +116,8 @@ def route(kind, *, worker=None, author=None, review=False, git=False, level=None
             fallback = ()
             if family == "claudeAgent":
                 fallback = ("fable", "opus") if serious else ("sonnet", "opus")
+            else:  # Neon: Claude is another family too
+                cross_family += ("fable", "opus") if serious else ("sonnet",)
         reviewer = next((role for role in cross_family if MODELS[role][0] in providers), None)
         same_family = reviewer is None
         if same_family:

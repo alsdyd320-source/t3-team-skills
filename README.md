@@ -29,7 +29,7 @@ py -3 install.py doctor
 ### 설치 대상과 보존 범위
 
 - 기본은 Codex와 Claude 둘 다다. 하나만 사용한다면 **첫 설치**에 `--provider codex` 또는 `--provider claude`를 붙인다.
-- Codex는 `CODEX_HOME` 또는 `~/.codex`, Claude는 `CLAUDE_CONFIG_DIR` 또는 `~/.claude` 아래에 설치한다. T3 Providers에 별도 홈을 지정했다면 첫 설치 전에 해당 환경 변수를 설정한다. 이후에는 로컬 설치 기록의 경로를 재사용한다. 환경 변수가 기록에 없는 폴더를 가리키면 install과 doctor가 멈추고 추가하는 방법을 알려 준다. 여러 계정에 설치하는 방법은 아래 **여러 계정**을 본다.
+- Codex는 `CODEX_HOME` 또는 `~/.codex`, Claude는 `CLAUDE_CONFIG_DIR` 또는 `~/.claude` 아래에 설치한다. T3 Providers에 별도 홈을 지정했다면 첫 설치 전에 해당 환경 변수를 설정한다. 이후에는 로컬 설치 기록의 경로를 재사용한다. 환경 변수가 설치 대상이나 기록에 없는 폴더를 가리키면 install과 doctor가 멈추고 추가하는 방법을 알려 준다. 여러 계정에 설치하는 방법은 아래 **여러 계정**을 본다.
 - 각 홈의 skills 폴더에 두 스킬을 복사하고 AGENTS.md 또는 CLAUDE.md에서 표시된 관리 영역만 갱신한다. 기존 개인 지침은 보존한다. 수정된 스킬 파일과 충돌하면 설치를 멈춘다. 원래의 동일한 수동 설치본은 첫 설치 때 관리 대상으로 등록된다. 지침 파일에 표시 없이 들어 있던 동일한 팀 지침 사본은 관리 영역으로 합친다. 지침의 한 줄 이상이 그대로 남은 수동 사본이나 여러 개의 사본이 있으면 아무것도 바꾸지 않고 설치를 멈추므로 해당 구역을 직접 지운 뒤 다시 실행한다. 모든 줄을 고쳐 쓴 사본은 감지하지 못한다. 스킬 파일은 `~/.local/share/t3-team`과 각 홈의 skills 폴더 안에서만 쓰고 지운다. 개별 스킬 폴더가 그 밖을 가리키는 심볼릭 링크이면 멈춘다. 제거하면 지침 파일은 설치 전 상태(없음, 빈 파일, 끝 줄바꿈 유무)로 돌아간다. v1.0.1 이하로 설치했거나 설치 후 v1.0.1 이하로 복귀한 적이 있는 파일은 줄바꿈 하나가 남거나 빈 파일이 삭제될 수 있다.
 - 실행 파일과 설치 기록은 `~/.local/share/t3-team`, 대화별 모드 값은 `~/.local/state/t3-team`에 저장한다. 로그인 정보, 프로젝트 코드, 대화 기록을 동기화하지 않는다. 별도 저장소의 TEAM.md, 검증 액션, T3 제공사 설정은 변경하지 않는다.
 - PowerShell 설치에서는 Python 명령을 해당 환경에 맞춰 기록한다. Python 3 표준 라이브러리만 사용하며 실행 중인 서비스를 재시작하지 않는다.
@@ -43,7 +43,7 @@ Codex나 Claude 계정 폴더가 여러 개면 `--codex-home`, `--claude-home`�
 | `python3 install.py --codex-home ~/.codex/accounts/a --codex-home ~/.codex/accounts/b` | 최초 설치: 두 Codex 계정과 기본 Claude 홈에 설치 |
 | `python3 install.py --codex-home ~/.codex/accounts/c` | 이미 설치한 뒤: 계정 하나 추가 |
 | `python3 install.py` | 기록된 모든 계정 갱신 |
-| `python3 install.py uninstall --codex-home ~/.codex/accounts/c` | 그 계정에서만 제거. 나머지는 유지 |
+| `python3 install.py uninstall --codex-home ~/.codex/accounts/c` | 그 계정에서만 제거. 남은 계정은 현재 체크아웃 버전으로 다시 맞춘다 |
 
 `update.py`와 `doctor`는 기록된 모든 계정에 적용된다. 한 제공사에 계정이 둘 이상이면 v1.0.x로 복귀하기 전에 `uninstall --codex-home`으로 제공사당 하나로 줄인다. 계정들이 지침 파일(AGENTS.md, CLAUDE.md)을 심볼릭 링크로 공유하면 설치를 멈춘다. skills 폴더 공유는 된다.
 
@@ -67,7 +67,7 @@ Codex나 Claude 계정 폴더가 여러 개면 `--codex-home`, `--claude-home`�
 | `providers` | 사용할 제공사. 구독하지 않는 제공사를 빼면 그 모델은 추천하지 않는다 |
 | `models` | 역할(`sol`, `astra`, `sonnet`, `opus`, `fable`, `neon`)별 모델 ID 교체 |
 
-한쪽 제공사만 켜면 다른 계열의 독립 리뷰를 할 수 없으므로 같은 계열의 다른 모델이 검토하고 결과 보고에 그 사실이 표시된다. `python3 ~/.local/share/t3-team/route.py --show-config`로 적용된 값을 확인한다.
+Codex나 Claude 한쪽만 켜면 다른 계열의 독립 리뷰를 할 수 없으므로 같은 계열의 다른 모델이 검토하고 결과 보고에 그 사실이 표시된다. 두 모델 ID를 같은 값으로 바꿔 두었다면 같은 모델이 검토한다. `antigravity`만 켜면 검토자가 없어 리뷰 추천이 실패한다. `python3 ~/.local/share/t3-team/route.py --show-config`로 적용된 값을 확인한다.
 
 ## 사용법
 
