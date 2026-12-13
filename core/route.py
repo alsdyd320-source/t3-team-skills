@@ -47,8 +47,8 @@ def validate_config(config):
     for role, slug in models.items():
         if role not in MODELS:
             raise ValueError(f"models contains an unknown role: {role!r}.")
-        if not isinstance(slug, str) or not slug or slug != slug.strip():
-            raise ValueError(f"models.{role} must be a model ID string without surrounding spaces.")
+        if not isinstance(slug, str) or slug.split() != [slug]:
+            raise ValueError(f"models.{role} must be a model ID string without spaces.")
     return config
 
 

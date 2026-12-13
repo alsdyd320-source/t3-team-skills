@@ -236,6 +236,7 @@ class Routing(unittest.TestCase):
             ({"providers": ["other"]}, "other"),
             ({"providers": ["codex", "codex"]}, "more than once"),
             ({"models": {"sol": " gpt-6.2-sol"}}, "models.sol"),
+            ({"models": {"sol": "gpt 6.2"}}, "models.sol"),
             ({"models": []}, "models"),
             ({"models": {"other": ""}}, "other"),
             ({"models": {"sol": ""}}, "models.sol"),

@@ -153,8 +153,10 @@ def configure(action, homes, previous, rules, gone=None):
     changes, hashes, placed = {}, {}, {}
     # Compare real paths: the same file can be spelled through a symlinked home, and a
     # symlinked folder can lead outside the folders this installer owns.
-    owned = [DATA.resolve()] + [(home / "skills").resolve()
-                                for _, home in (*places(homes), *places(gone))]
+    data = DATA.resolve()
+    owned = [data] + [(home / "skills").resolve() for _, home in places(homes)]
+    # Only for clearing out what a removed home held; the homes that stay cannot rely on it.
+    cleared = owned + [(home / "skills").resolve() for _, home in places(gone)]
     manifest_at = locate(MANIFEST)
     recorded, current, kept = {}, {}, {manifest_at}
     spelled = {manifest_at: [MANIFEST]}  # every given path that must reach a written file
@@ -162,9 +164,9 @@ def configure(action, homes, previous, rules, gone=None):
         if recorded.setdefault(Path(name).resolve(), value) != value:
             raise ValueError(f"설치 기록에 같은 파일의 해시가 서로 다르게 적혀 있어 중단합니다. {name}")
 
-    def inside(path):
+    def inside(path, roots=owned):
         real = locate(path)
-        if real in kept or not any(real.is_relative_to(root) for root in owned):
+        if real in kept or not any(real.is_relative_to(root) for root in roots):
             raise ValueError(f"관리 범위 밖의 경로라서 중단합니다. {path}")
         return real
 
@@ -181,7 +183,8 @@ def configure(action, homes, previous, rules, gone=None):
             before, record = old or b"", rules.get(str(path), {})
             new = instructions(before, content, remove, record.get("padded", False))
             if remove:
-                if not new and (old is None or record.get("created", True)):
+                # An empty file that held no region is not ours, whatever the record says.
+                if not new and (old is None or old and record.get("created", True)):
                     new = None
             elif START not in before:  # first insertion: note what uninstall has to undo
                 record = {"created": old is None,
@@ -201,7 +204,11 @@ def configure(action, homes, previous, rules, gone=None):
         path = Path(name)
         if path.resolve() in current:
             continue
-        real = inside(path)
+        real = inside(path, cleared)
+        # The record alone does not make a file ours: in a skills folder, which can be a link
+        # to a folder with personal files, only the names this installer writes are cleared.
+        if not real.is_relative_to(data) and real.name not in ("SKILL.md", "openai.yaml"):
+            raise ValueError(f"관리 범위 밖의 경로라서 중단합니다. {path}")
         spelled.setdefault(real, []).append(path)
         old = read(real)
         if old is None:

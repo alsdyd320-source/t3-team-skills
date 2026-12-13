@@ -579,6 +579,63 @@ class Distribution(unittest.TestCase):
         self.main("uninstall")
         self.assertEqual(self.snapshot(), {other / "AGENTS.md": b"mine\n"})
 
+    def test_record_cannot_claim_personal_files_in_a_linked_skills_folder(self):
+        if os.name == "nt":  # symlinks need extra rights on Windows
+            return
+        record = self.data / "install.json"
+        # Both providers in one home whose skills folder is the home itself.
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.codex)
+        (self.codex / "skills").symlink_to(self.codex, target_is_directory=True)
+        rules = self.codex / "AGENTS.md"
+        rules.write_bytes(b"mine\n")
+        self.main("install")
+        self.main("uninstall", "--codex-home", str(self.codex))
+        forged = self.manifest()
+        forged["hashes"][str(rules)] = install.digest(b"mine\n")
+        record.write_text(json.dumps(forged))
+        self.refused("관리 범위 밖", "uninstall")
+        del forged["hashes"][str(rules)]
+        record.write_text(json.dumps(forged))
+        self.main("uninstall")
+        self.assertEqual(self.snapshot(), {rules: b"mine\n"})
+        # A home that was never installed, whose skills folder is the user's home.
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.claude)
+        (self.codex / "skills").unlink()
+        fake, mine = self.base / "fake", self.home / ".config/t3-team/config.json"
+        fake.mkdir()
+        (fake / "skills").symlink_to(self.home, target_is_directory=True)
+        mine.parent.mkdir(parents=True)
+        mine.write_bytes(b"{}")
+        self.main("install")
+        forged = self.manifest()
+        forged["homes"]["codex"] = [str(self.codex), str(fake)]
+        forged["hashes"][str(mine)] = install.digest(b"{}")
+        record.write_text(json.dumps(forged))
+        self.refused("관리 범위 밖", "uninstall", "--codex-home", str(self.codex))
+        self.refused("관리 범위 밖", "uninstall")
+
+    def test_empty_rules_file_without_a_region_is_kept(self):
+        self.main("install")
+        manifest = self.manifest()
+        del manifest["rules"]  # as v1.0.1 and older recorded it
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        (self.codex / "AGENTS.md").write_bytes(b"")
+        self.main("uninstall")
+        self.assertEqual(self.snapshot(), {self.codex / "AGENTS.md": b""})
+
+    def test_remaining_home_cannot_keep_skills_in_a_removed_home(self):
+        if os.name == "nt":  # symlinks need extra rights on Windows
+            return
+        other = self.base / "codex b"
+        (other / "skills").mkdir(parents=True)
+        (other / "skills/t3-team").symlink_to(self.codex / "skills/t3-team", target_is_directory=True)
+        self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
+        self.main("doctor")
+        self.refused("관리 범위 밖", "uninstall", "--codex-home", str(self.codex))
+        self.main("uninstall", "--codex-home", str(other))
+        self.main("doctor")
+        self.assertTrue((self.codex / "skills/t3-team/SKILL.md").is_file())
+
     def test_partial_uninstall_keeps_files_shared_with_another_home(self):
         # Codex and Claude in one folder: only the Codex metadata and rules go.
         self.env["CLAUDE_CONFIG_DIR"] = str(self.codex)
