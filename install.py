@@ -80,11 +80,12 @@ def reach(path):
 
 
 def base(path):
-    """Real location of a home, refused behind a link that leads nowhere: what is installed
-    at the place the link resolves to may still be out of reach through the link."""
+    """Real location of a home, refused behind a link that leads nowhere or ".." after a
+    missing folder: what is installed at the place it resolves to stays out of reach through it."""
     path = path.expanduser()
-    if any(part.is_symlink() and not part.exists() for part in (path, *path.parents)):
-        raise ValueError(f"끊어진 링크가 있는 경로라서 중단합니다. {path}")
+    if any(part.is_symlink() and not part.exists() for part in (path, *path.parents)) or any(
+            name == ".." and not Path(*path.parts[:at]).exists() for at, name in enumerate(path.parts)):
+        raise ValueError(f"끊어진 링크나 없는 폴더를 거치는 경로라서 중단합니다. {path}")
     return reach(path)
 
 
@@ -190,10 +191,11 @@ def configure(action, homes, previous, rules, gone=None):
         if shared:
             kept.add(real)
             before, record = old or b"", rules.get(str(path), {})
-            new = instructions(before, content, remove, record.get("padded", False))
+            # Only a plain true in the record lets uninstall take away more than the region.
+            new = instructions(before, content, remove, record.get("padded") is True)
             if remove:
                 # Without a record that this installer created the file, an empty one stays.
-                if not new and (old is None or old and record.get("created", False)):
+                if not new and (old is None or old and record.get("created") is True):
                     new = None
             elif START not in before:  # first insertion: note what uninstall has to undo
                 record = {"created": old is None,
@@ -293,10 +295,13 @@ def main():
     elif args.provider and recorded != ({"codex", "claude"} if args.provider == "both" else {args.provider}):
         raise ValueError("대상 변경 전 기존 설치를 제거하세요.")
     found = {}  # (provider, real path): the home as recorded, so that no real home is listed twice
-    # A recorded home that has since become a link to another one gives way to that one,
-    # whose record describes the rules file they now share.
-    for key, home in sorted(before, key=lambda pair: pair[1] != pair[1].resolve()):
-        found.setdefault((key, home.resolve()), home)
+    merged = set()  # real homes that several recorded homes have come to share
+    for key, home in before:
+        if found.setdefault((key, home.resolve()), home) != home:
+            merged.add(home.resolve())
+    # No record says which of those homes the rules file there came from: keep what is in it.
+    rules = {name: record for name, record in installed.get("rules", {}).items()
+             if Path(name).parent.resolve() not in merged}
     asked = [(key, path) for key, paths in given.items() for path in paths]
     for pair in asked:
         if before and args.action == "uninstall" and pair not in found:
@@ -306,7 +311,7 @@ def main():
         for key, (var, _) in ENV.items():
             now = os.environ.get(var)
             known = ", ".join(str(home) for (name, _), home in found.items() if name == key)
-            if known and now and (key, Path(now).expanduser().resolve()) not in found:
+            if known and now and (key, base(Path(now))) not in found:
                 raise ValueError(f"{key} 설치 경로가 바뀌었습니다. 설치 대상: {known}, 현재 {var}: {now}. "
                                  f'이 계정에도 설치하려면 install.py --{key}-home "{now}"로 추가하세요. '
                                  f"아니면 {var}를 해제하거나 기록된 경로로 되돌리세요.")
@@ -320,7 +325,7 @@ def main():
         subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "core"],
                        cwd=ROOT, check=True)
     configure("install" if gone else args.action, homes, installed.get("hashes", {}),
-              installed.get("rules", {}), gone)
+              rules, gone)
     print(args.action, VERSION, "OK", ", ".join(
         key if isinstance(paths, str) else f"{key} x{len(paths)}"
         for key, paths in (gone or homes).items()))

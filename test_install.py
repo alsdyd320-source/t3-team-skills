@@ -632,37 +632,82 @@ class Distribution(unittest.TestCase):
                      ("install",), ("doctor",)):
             self.refused("홈 목록이 없어", *args)
 
-    def test_recorded_home_that_became_a_link_to_another(self):
+    def test_recorded_homes_that_came_to_share_a_folder(self):
         if os.name == "nt":  # symlinks need extra rights on Windows
             return
-        other, moved = self.base / "codex b", self.base / "moved"
-        other.mkdir()
-        for first, second in ((None, b""), (b"no newline", b"personal\n")):
-            with self.subTest(second=second):
-                if first is not None:
-                    (self.codex / "AGENTS.md").write_bytes(first)
-                (other / "AGENTS.md").write_bytes(second)
-                self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
-                self.codex.rename(moved)
-                self.codex.symlink_to(other, target_is_directory=True)
-                kept = {path: data for path, data in self.snapshot().items()
-                        if path.is_relative_to(moved)}
-                self.main("uninstall", "--codex-home", str(self.codex))
-                self.main("doctor")
-                self.assertEqual(self.manifest()["homes"], {"claude": str(self.claude)})
-                self.main("uninstall")
-                self.assertEqual(self.snapshot(), {**kept, other / "AGENTS.md": second})
-                self.codex.unlink()
-                shutil.rmtree(moved)
-                self.codex.mkdir()
+        one, two, moved = self.base / "one", self.base / "two", self.base / "moved"
+
+        def linked():  # one becomes a link to two
+            one.rename(moved)
+            one.symlink_to(two, target_is_directory=True)
+            return two
+
+        def swapped():  # two takes the place of one and becomes a link to it
+            one.rename(moved)
+            two.rename(one)
+            two.symlink_to(one, target_is_directory=True)
+            return one
+
+        def chained():  # both become links to where two went
+            one.rename(moved)
+            two.rename(self.base / "kept")
+            two.symlink_to(self.base / "kept", target_is_directory=True)
+            one.symlink_to(two, target_is_directory=True)
+            return self.base / "kept"
+
+        self.env["CODEX_HOME"] = str(one)
+        for change in (linked, swapped, chained):
+            for first, second in ((None, b""), (b"no newline", b"personal\n")):
+                for order in ((one, two), (two, one)):
+                    with self.subTest(change=change.__name__, second=second, order=order):
+                        one.mkdir()
+                        two.mkdir()
+                        if first is not None:
+                            (one / "AGENTS.md").write_bytes(first)
+                        (two / "AGENTS.md").write_bytes(second)
+                        self.main("install", *(arg for home in order for arg in ("--codex-home", str(home))))
+                        rules = change() / "AGENTS.md"  # what the user had in two
+                        self.main("uninstall", "--codex-home", str(two if change is swapped else one))
+                        self.main("uninstall")
+                        left = rules.read_bytes()
+                        self.assertTrue(left.startswith(second), left)
+                        self.assertEqual(left.strip(b"\n"), second.strip(b"\n"))
+                        for path in (one, two):
+                            path.unlink() if path.is_symlink() else shutil.rmtree(path)
+                        for path in (moved, self.base / "kept"):
+                            shutil.rmtree(path, ignore_errors=True)
+
+    def test_home_that_became_a_link_keeps_its_place_in_the_record(self):
+        if os.name == "nt":  # symlinks need extra rights on Windows
+            return
+        self.main("install")
+        self.codex.rename(self.base / "moved")
+        self.codex.symlink_to(self.base / "moved", target_is_directory=True)
+        self.main("install", "--codex-home", str(self.base / "codex b"))
+        self.main("doctor")
+
+    def test_only_a_true_in_the_record_removes_an_emptied_rules_file(self):
+        rules = self.codex / "AGENTS.md"
+        rules.write_bytes(b"")
+        self.main("install")
+        manifest = self.manifest()
+        manifest["rules"][str(rules)] = {"created": "false", "padded": "false"}
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        self.main("uninstall")
+        self.assertEqual(self.snapshot(), {rules: b""})
 
     def test_home_behind_a_broken_link_is_refused(self):
+        self.refused("없는 폴더", "install", "--codex-home", str(self.base / "missing/../target"))
         if os.name == "nt":  # symlinks need extra rights on Windows
             return
         link = self.base / "link"
         link.symlink_to("missing/../target", target_is_directory=True)
         for home in (link, link / "sub"):
             self.refused("끊어진 링크", "install", "--codex-home", str(home))
+        self.main("install")
+        self.env["CODEX_HOME"] = str(link)  # resolves to nothing that the link reaches
+        for action in ("install", "doctor"):
+            self.refused("끊어진 링크", action)
 
     def test_remaining_home_cannot_keep_skills_in_a_removed_home(self):
         if os.name == "nt":  # symlinks need extra rights on Windows
