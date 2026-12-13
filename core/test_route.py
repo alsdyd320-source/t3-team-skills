@@ -1,9 +1,11 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
-from route import route
+from route import route, validate_config
 
 
 class Routing(unittest.TestCase):
@@ -13,6 +15,7 @@ class Routing(unittest.TestCase):
                 self.assertNotIn("review", route(kind, mode="team"))
                 r = route(kind, mode="check")
                 self.assertNotIn("runtimeMode", r["review"])  # supervision only when the user asks
+                self.assertEqual(r["review"]["max_rounds"], 3)
                 self.assertNotEqual(r["review"]["target"]["providerInstanceId"],
                                     r["target"]["providerInstanceId"])
 
@@ -116,22 +119,168 @@ class Routing(unittest.TestCase):
         self.assertEqual(r["review"]["target"]["options"], {"reasoningEffort": "low"})
 
     def test_review_level_cli(self):
-        output = subprocess.check_output([
-            sys.executable, "-B", str(Path(__file__).with_name("route.py")),
+        output = self.run_cli(
             "repeat", "--worker", "sol", "--git", "--review-level", "high",
-        ])
-        r = json.loads(output)
+        )
+        self.assertEqual(output.returncode, 0, output.stderr)
+        r = json.loads(output.stdout)
         self.assertEqual(r["target"]["options"], {"reasoningEffort": "low"})
         self.assertEqual(r["review"]["target"]["options"], {"effort": "high"})
 
     def test_author_cli(self):
-        output = subprocess.check_output([
-            sys.executable, "-B", str(Path(__file__).with_name("route.py")),
-            "tiny", "--author", "sonnet", "--review",
-        ])
-        r = json.loads(output)
+        output = self.run_cli("tiny", "--author", "sonnet", "--review")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        r = json.loads(output.stdout)
         self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
         self.assertEqual(r["review"]["author"], "sonnet")
+
+    def run_cli(self, *args, config_text=None):
+        with TemporaryDirectory() as home:
+            path = Path(home) / ".config/t3-team/config.json"
+            if config_text is not None:
+                path.parent.mkdir(parents=True)
+                path.write_text(config_text, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, "-I", str(Path(__file__).with_name("route.py")), *args],
+                env={**os.environ, "HOME": home, "USERPROFILE": home},
+                capture_output=True, text=True,
+            )
+
+    def test_config_limits(self):
+        for builders in (2, 8):
+            config = {"max_parallel_builders": builders, "max_review_rounds": 5}
+            with self.subTest(builders=builders):
+                for pieces in (3, 10):
+                    r = route("repeat", git=True, pieces=pieces, mode="check", config=config)
+                    self.assertEqual(r["max_parallel_builders"], min(pieces, builders))
+                    self.assertEqual(r["review"]["max_rounds"], 5)
+                self.assertEqual(route("repeat", pieces=10, config=config)["max_parallel_builders"], 1)
+
+    def test_model_overrides(self):
+        config = {"models": {"sol": "custom-sol", "sonnet": "custom-sonnet"}}
+        r = route("feature", mode="check", config=config)
+        self.assertEqual(r["target"]["model"], "custom-sol")
+        self.assertEqual(r["review"]["target"]["model"], "custom-sonnet")
+
+    def test_claude_only(self):
+        config = {"providers": ["claudeAgent"]}
+        for kind, worker, reviewer in (("feature", "sonnet", "opus"),
+                                       ("risk", "fable", "opus"),
+                                       ("complex", "fable", "opus")):
+            with self.subTest(kind=kind):
+                r = route(kind, mode="check", config=config)
+                self.assertEqual(r["target"], route(kind, worker=worker)["target"])
+                self.assertEqual(r["review"]["target"]["model"], f"claude-{reviewer}-5-5")
+                self.assertIs(r["review"]["same_family"], True)
+        with self.assertRaisesRegex(ValueError, "sol.*disabled.*codex"):
+            route("feature", worker="sol", config=config)
+        r = route("feature", author="astra", mode="check", config=config)
+        self.assertEqual(r["review"]["author"], "astra")
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        self.assertNotIn("same_family", r["review"])
+
+    def test_codex_only(self):
+        config = {"providers": ["codex"]}
+        for kind, worker, reviewer in (("feature", "sol", "astra"), ("risk", "astra", "sol"),
+                                       ("complex", "astra", "sol"), ("docs", "sol", "astra")):
+            with self.subTest(kind=kind):
+                r = route(kind, mode="check", config=config)
+                self.assertEqual(r["target"], route(kind, worker=worker)["target"])
+                self.assertEqual(r["review"]["target"], route("feature", worker=reviewer,
+                                                             level="high" if kind in ("risk", "complex")
+                                                             else "medium")["target"])
+                self.assertIs(r["review"]["same_family"], True)
+        self.assertEqual(route("docs", config=config)["target"]["options"], {"reasoningEffort": "low"})
+        with self.assertRaisesRegex(ValueError, "sonnet.*disabled.*claudeAgent"):
+            route("feature", worker="sonnet", config=config)
+        r = route("complex", author="fable", config=config)
+        self.assertEqual(r["review"]["author"], "fable")
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
+        self.assertNotIn("same_family", r["review"])
+
+    def test_no_available_candidate(self):
+        config = {"providers": ["antigravity"]}
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("feature", config=config)
+        with self.assertRaisesRegex(ValueError, "No reviewer"):
+            route("docs", mode="check", config=config)
+
+    def test_same_model_reviewer_when_model_ids_match(self):
+        config = {"providers": ["codex"], "models": {"sol": "custom", "astra": "custom"}}
+        r = route("feature", mode="check", config=config)
+        self.assertEqual(r["review"]["target"], r["target"])
+        self.assertIs(r["review"]["same_family"], True)
+
+    def test_invalid_config(self):
+        for config, key in (
+            ([], "config"),
+            ({"unknown": True}, "unknown"),
+            ({"max_parallel_builders": 9}, "max_parallel_builders"),
+            ({"max_parallel_builders": True}, "max_parallel_builders"),
+            ({"max_review_rounds": 0}, "max_review_rounds"),
+            ({"max_review_rounds": 2.0}, "max_review_rounds"),
+            ({"providers": []}, "providers"),
+            ({"providers": "codex"}, "providers"),
+            ({"providers": ["other"]}, "other"),
+            ({"models": []}, "models"),
+            ({"models": {"other": ""}}, "other"),
+            ({"models": {"sol": ""}}, "models.sol"),
+            ({"models": {"sol": 7}}, "models.sol"),
+        ):
+            with self.subTest(config=config), self.assertRaisesRegex(ValueError, key):
+                validate_config(config)
+
+    def test_cli_reads_config(self):
+        output = self.run_cli("feature", "--git", "--pieces", "4", "--mode", "check",
+                              config_text='{"max_parallel_builders": 2, "providers": ["claudeAgent"]}')
+        self.assertEqual(output.returncode, 0, output.stderr)
+        r = json.loads(output.stdout)
+        self.assertEqual(r["max_parallel_builders"], 2)
+        self.assertEqual(r["target"]["providerInstanceId"], "claudeAgent")
+        self.assertIs(r["review"]["same_family"], True)
+
+    def test_cli_invalid_input(self):
+        for args, config_text, message in (
+            (("feature",), "{", "Invalid config"),
+            (("feature", "--providers", ""), None, "providers"),
+            ((), None, "required: kind"),
+        ):
+            with self.subTest(args=args, config_text=config_text):
+                output = self.run_cli(*args, config_text=config_text)
+                self.assertNotEqual(output.returncode, 0)
+                self.assertEqual(output.stdout, "")
+                self.assertIn(message, output.stderr)
+                self.assertNotIn("Traceback", output.stderr)
+
+    def test_cli_provider_override(self):
+        output = self.run_cli("feature", "--providers", "codex,claudeAgent", "--mode", "check",
+                              config_text='{"providers": ["claudeAgent"]}')
+        self.assertEqual(output.returncode, 0, output.stderr)
+        r = json.loads(output.stdout)
+        self.assertEqual(r["target"]["providerInstanceId"], "codex")
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        self.assertNotIn("same_family", r["review"])
+
+    def test_cli_show_config(self):
+        output = self.run_cli("--show-config")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        config = json.loads(output.stdout)
+        self.assertFalse(config["exists"])
+        self.assertEqual(Path(config["path"]).parts[-3:], (".config", "t3-team", "config.json"))
+        self.assertEqual(config["max_parallel_builders"], 4)
+        self.assertEqual(config["max_review_rounds"], 3)
+        self.assertEqual(config["providers"], ["codex", "claudeAgent", "antigravity"])
+        self.assertTrue(all(model["enabled"] for model in config["models"].values()))
+
+        output = self.run_cli("--show-config", "--providers", "codex",
+                              config_text='{"providers": ["claudeAgent"], "models": {"sol": "custom"}}')
+        self.assertEqual(output.returncode, 0, output.stderr)
+        config = json.loads(output.stdout)
+        self.assertTrue(config["exists"])
+        self.assertEqual(config["providers"], ["codex"])
+        self.assertEqual(config["models"]["sol"],
+                         {"providerInstanceId": "codex", "model": "custom", "enabled": True})
+        self.assertFalse(config["models"]["sonnet"]["enabled"])
 
 
 if __name__ == "__main__":

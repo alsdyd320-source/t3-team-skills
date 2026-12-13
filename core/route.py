@@ -1,6 +1,7 @@
 """Recommend T3 delegate targets. No network, file changes or quota usage."""
 import argparse
 import json
+from pathlib import Path
 
 MODELS = {
     "sol": ("codex", "gpt-6.2-sol"),
@@ -12,18 +13,68 @@ MODELS = {
 }
 LEVELS = {"tiny": None, "repeat": "low", "feature": "medium",
           "complex": "medium", "risk": "high", "docs": None}
+DEFAULT_CONFIG = {
+    "max_parallel_builders": 4,
+    "max_review_rounds": 3,
+    "providers": list(dict.fromkeys(provider for provider, _ in MODELS.values())),
+    "models": {},
+}
+WORKERS = {"risk": ("astra", "fable", "opus"),
+           "complex": ("fable", "astra", "opus"),
+           "docs": ("neon", "sol", "sonnet")}
 
 
-def target(model, level):
+def validate_config(config):
+    if not isinstance(config, dict):
+        raise ValueError("config must be a JSON object.")
+    for key in config.keys() - DEFAULT_CONFIG.keys():
+        raise ValueError(f"Unknown config key: {key!r}.")
+    config = DEFAULT_CONFIG | config
+    for key, maximum in (("max_parallel_builders", 8), ("max_review_rounds", 5)):
+        if type(config[key]) is not int or not 1 <= config[key] <= maximum:
+            raise ValueError(f"{key} must be an integer from 1 to {maximum}.")
+    providers = config["providers"]
+    if not isinstance(providers, list) or not providers:
+        raise ValueError("providers must be a nonempty list of provider IDs.")
+    for provider in providers:
+        if provider not in DEFAULT_CONFIG["providers"]:
+            raise ValueError(f"providers contains an unknown provider ID: {provider!r}.")
+    models = config["models"]
+    if not isinstance(models, dict):
+        raise ValueError("models must be an object keyed by model role.")
+    for role, slug in models.items():
+        if role not in MODELS:
+            raise ValueError(f"models contains an unknown role: {role!r}.")
+        if not isinstance(slug, str) or not slug.strip():
+            raise ValueError(f"models.{role} must be a nonempty model ID string.")
+    return config
+
+
+def load_config(path):
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return validate_config({}), False
+    except (OSError, UnicodeError) as error:
+        raise ValueError(f"Cannot read config {path}: {error}") from error
+    try:
+        return validate_config(json.loads(raw)), True
+    except ValueError as error:
+        raise ValueError(f"Invalid config {path}: {error}") from error
+
+
+def target(model, level, models):
     provider, slug = MODELS[model]
     key = "reasoningEffort" if provider == "codex" else "effort"
-    return {"providerInstanceId": provider, "model": slug,
+    return {"providerInstanceId": provider, "model": models.get(model, slug),
             "options": {key: level} if level else {}}
 
 
 def route(kind, *, worker=None, author=None, review=False, git=False, level=None,
-          review_level=None, mode="auto", pieces=1):
+          review_level=None, mode="auto", pieces=1, config=None):
     """pieces counts independently writable units, not the number of changed files."""
+    config = DEFAULT_CONFIG | (config or {})
+    providers, models = config["providers"], config["models"]
     if mode not in ("auto", "team", "check") or pieces < 1:
         raise ValueError("Choose auto, team or check and at least one independent unit.")
     review = review or review_level is not None
@@ -35,30 +86,57 @@ def route(kind, *, worker=None, author=None, review=False, git=False, level=None
         if not author:
             raise ValueError("리뷰 대상의 구현 모델을 --author 또는 --worker로 지정하세요.")
     serious = kind in ("risk", "complex")
-    worker = worker or {"risk": "astra", "complex": "fable", "docs": "neon"}.get(kind, "sol")
+    if not worker:
+        candidates = WORKERS.get(kind, ("sol", "sonnet"))
+        worker = next((role for role in candidates if MODELS[role][0] in providers), None)
+        if worker is None:
+            raise ValueError(f"No worker is available for {kind} with providers {providers}.")
+    elif MODELS[worker][0] not in providers:
+        raise ValueError(f"Worker {worker!r} uses disabled provider {MODELS[worker][0]!r}.")
     if worker == "neon" and (kind != "docs" or level):
         raise ValueError("Neon은 문서 전용이며 추론 설정은 제공사에 맡깁니다.")
     if serious and worker in ("sol", "sonnet"):
         raise ValueError("설계와 고위험 판단은 리드가 맡고 확정된 부분만 별도로 배정하세요.")
     effort = None if worker == "neon" else level or LEVELS[kind] or "low"
     result = {"action": "lead" if serious else "implement",
-              "target": target(worker, effort),
+              "target": target(worker, effort, models),
               "isolation": "worktree" if git and not serious else "shared",
               "builder_isolation": "worktree" if git else "shared"}
-    result["max_parallel_builders"] = min(pieces, 4) if git else 1
+    result["max_parallel_builders"] = min(pieces, config["max_parallel_builders"]) if git else 1
     if mode == "check" or (mode == "auto" and (review or serious)):
         author = author or worker
-        codex = MODELS[author][0] == "codex"
-        reviewer = ("fable" if codex else "astra") if serious else ("sonnet" if codex else "sol")
+        family = MODELS[author][0]
+        if family == "codex":
+            cross_family = ("fable", "opus") if serious else ("sonnet",)
+            fallback = ("astra", "sol") if serious else ("sol", "astra")
+        else:
+            cross_family = ("astra",) if serious else ("sol",)
+            fallback = ()
+            if family == "claudeAgent":
+                fallback = ("fable", "opus") if serious else ("sonnet", "opus")
+        reviewer = next((role for role in cross_family if MODELS[role][0] in providers), None)
+        same_family = reviewer is None
+        if same_family:
+            author_slug = models.get(author, MODELS[author][1])
+            available = [role for role in fallback if MODELS[role][0] in providers]
+            reviewer = next((role for role in available
+                             if models.get(role, MODELS[role][1]) != author_slug),
+                            available[0] if available else None)
+            if reviewer is None:
+                raise ValueError(f"No reviewer is available for author {author!r} with providers {providers}.")
+        review_effort = review_level or ("high" if serious else "medium")
         result["review"] = {"role": "review",
                             "isolation": "shared", "author": author,
-                            "target": target(reviewer, review_level or ("high" if serious else "medium"))}
+                            "target": target(reviewer, review_effort, models),
+                            "max_rounds": config["max_review_rounds"]}
+        if same_family:
+            result["review"]["same_family"] = True
     return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=LEVELS)
+    parser.add_argument("kind", nargs="?", choices=LEVELS)
     parser.add_argument("--mode", choices=("auto", "team", "check"), default="auto")
     parser.add_argument("--pieces", type=int, default=1, help="independent implementation tasks")
     parser.add_argument("--worker", choices=MODELS)
@@ -68,7 +146,28 @@ if __name__ == "__main__":
     parser.add_argument("--review-level", choices=levels, help="request review with independent effort")
     parser.add_argument("--review", action="store_true")
     parser.add_argument("--git", action="store_true", help="builder has an isolated Git checkout")
+    parser.add_argument("--providers", help="comma-separated provider IDs for this invocation")
+    parser.add_argument("--show-config", action="store_true", help="print the effective configuration")
+    args = vars(parser.parse_args())
+    show_config = args.pop("show_config")
+    providers = args.pop("providers")
+    if not show_config and args["kind"] is None:
+        parser.error("the following arguments are required: kind")
     try:
-        print(json.dumps(route(**vars(parser.parse_args())), indent=2))
-    except ValueError as error:
+        path = Path.home() / ".config/t3-team/config.json"
+        config, exists = load_config(path)
+        if providers is not None:
+            config = validate_config(config | {"providers": providers.split(",")})
+        if show_config:
+            result = {"path": str(path), "exists": exists, **config}
+            result["models"] = {
+                role: {"providerInstanceId": provider,
+                       "model": config["models"].get(role, slug),
+                       "enabled": provider in config["providers"]}
+                for role, (provider, slug) in MODELS.items()
+            }
+        else:
+            result = route(**args, config=config)
+        print(json.dumps(result, indent=2))
+    except (ValueError, RuntimeError) as error:
         parser.error(str(error))
