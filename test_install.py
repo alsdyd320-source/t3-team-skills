@@ -196,6 +196,64 @@ class Distribution(unittest.TestCase):
                 self.assertEqual(rules.read_bytes(), kept)
                 self.assertTrue((self.codex / "skills/t3-team/SKILL.md").is_file())
 
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_symlinks_neither_escape_nor_alias_owned_folders(self):
+        notes = self.home / "docs/SKILL.md"
+        notes.parent.mkdir(parents=True)
+        skill = self.codex / "skills/t3-team"
+
+        def record(path):
+            manifest = self.manifest()
+            manifest["hashes"][str(path)] = install.digest(path.read_bytes())
+            (self.data / "install.json").write_text(json.dumps(manifest))
+
+        # An installed skill folder swapped for a link to private files, identical or recorded.
+        self.command(sys.executable, "install.py")
+        for private in ((skill / "SKILL.md").read_bytes(), b"private"):
+            notes.write_bytes(private)
+            shutil.rmtree(skill, ignore_errors=True)
+            skill.unlink(missing_ok=True)
+            skill.symlink_to(notes.parent, target_is_directory=True)
+            record(skill / "SKILL.md")
+            for action in ("install", "doctor", "uninstall"):
+                self.command(sys.executable, "install.py", action, fails=True)
+                self.assertIn("관리 범위 밖", self.stderr)
+            self.assertEqual(notes.read_bytes(), private)
+        skill.unlink()
+        self.command(sys.executable, "install.py")
+
+        # skills linked to the home itself must not expose the personal rules file.
+        self.command(sys.executable, "install.py", "uninstall")
+        shutil.rmtree(self.codex / "skills")
+        (self.codex / "skills").symlink_to(self.codex, target_is_directory=True)
+        rules = self.codex / "AGENTS.md"
+        rules.write_bytes(b"mine\n")
+        self.command(sys.executable, "install.py")
+        record(rules)
+        self.command(sys.executable, "install.py", "uninstall", fails=True)
+        self.assertIn("관리 범위 밖", self.stderr)
+        self.assertTrue(rules.read_bytes().startswith(b"mine\n"))
+
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_home_spelled_through_a_symlink_keeps_installed_files(self):
+        alias = self.base / "alias"
+        alias.symlink_to(self.home, target_is_directory=True)
+        real = dict(self.env)
+        self.env.update(HOME=str(alias), USERPROFILE=str(alias))
+        self.command(sys.executable, "install.py")
+        self.env = real
+        for name in ("./session.py", "../t3-team/route.py"):  # other spellings of live files
+            manifest = self.manifest()
+            target = self.data / name
+            manifest["hashes"][str(target)] = install.digest(target.read_bytes())
+            (self.data / "install.json").write_text(json.dumps(manifest))
+        self.command(sys.executable, "install.py")
+        self.command(sys.executable, "install.py", "doctor")
+        for name in ("session.py", "route.py", "workflow.md"):
+            self.assertTrue((self.data / name).is_file())
+        self.command(sys.executable, "install.py", "uninstall")
+        self.assertFalse(self.data.exists() and any(self.data.iterdir()))
+
     def test_manual_rules_are_folded_into_marked_block(self):
         pre, post = b"pre\n", b"tail\n"
         manual = pre + BODY + b"\n" + post

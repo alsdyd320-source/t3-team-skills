@@ -107,25 +107,37 @@ def instructions(old, text, remove):
 def configure(action, homes, previous):
     remove = action == "uninstall"
     changes, hashes = {}, {}
+    # Compare real paths: the same file can be spelled through a symlinked home, and a
+    # symlinked folder can lead outside the folders this installer owns.
+    owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
+    recorded = {Path(name).resolve(): value for name, value in previous.items()}
+    current, kept = set(), {MANIFEST.resolve()}
+
+    def inside(path):
+        real = path.resolve()
+        if real in kept or not any(real.is_relative_to(root) for root in owned):
+            raise ValueError(f"관리 범위 밖의 경로라서 중단합니다. {path}")
+        return real
+
     for path, content, shared in files(homes):
         old = read(path)
         if shared:
+            kept.add(path.resolve())
             new = instructions(old or b"", content, remove) or None
         else:
-            if old is not None and old != content and digest(old) != previous.get(str(path)):
+            real = inside(path)
+            current.add(real)
+            if old is not None and old != content and digest(old) != recorded.get(real):
                 raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
             new = None if remove else content
             hashes[str(path)] = digest(content)
         if old != new:
             changes[path] = (old, new)
-    owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
     for name, expected in previous.items():
-        if name in hashes:
-            continue
         path = Path(name)
-        real = path.resolve()  # also catches a symlinked folder that leads elsewhere
-        if real == MANIFEST.resolve() or not any(real.is_relative_to(root) for root in owned):
-            raise ValueError(f"설치 기록에 관리 범위 밖의 경로가 있어 중단합니다. {path}")
+        if path.resolve() in current:
+            continue
+        inside(path)
         old = read(path)
         if old is None:
             continue
