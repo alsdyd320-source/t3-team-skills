@@ -58,6 +58,13 @@ class Session(unittest.TestCase):
         self.run_cli("on", "invalid", fails=True)
         self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_off_and_status_reject_mode_without_changing_state(self):
+        self.run_cli("on", "team")
+        self.run_cli("off", "team", fails=True)
+        self.assertEqual(self.run_cli("status")["saved"], "team")
+        self.run_cli("status", "check", fails=True)
+        self.assertEqual(self.run_cli("status")["saved"], "team")
+
     def test_corrupt_state_cannot_enable_work(self):
         self.run_cli("on", "team")
         state, = list((self.home / ".local/state/t3-team").iterdir())

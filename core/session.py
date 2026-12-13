@@ -14,6 +14,8 @@ def session(action, mode=None):
         raise ValueError("Unknown action")
     if action in ("on", "once") and mode not in MODES:
         raise ValueError("Choose team or check")
+    if action in ("off", "status") and mode is not None:
+        raise ValueError(f"{action} does not take a mode")
     thread = os.environ.get("T3CODE_THREAD_ID", "").strip()
     if not thread:
         raise ValueError("T3CODE_THREAD_ID is missing. Open a T3 Code conversation.")

@@ -30,16 +30,19 @@ class Routing(unittest.TestCase):
 
     def test_tiny(self):
         self.assertEqual(route("tiny"), {"action": "direct"})
+        self.assertEqual(route("tiny", author="sonnet"), {"action": "direct"})
 
     def test_plain_folder(self):
         r = route("repeat")
         self.assertEqual(r["isolation"], "shared")
+        self.assertEqual(r["builder_isolation"], "shared")
         self.assertNotIn("review", r)
         self.assertEqual(r["target"]["options"], {"reasoningEffort": "low"})
 
     def test_sonnet(self):
         r = route("feature", worker="sonnet", review=True, git=True)
         self.assertEqual(r["isolation"], "worktree")
+        self.assertEqual(r["builder_isolation"], "worktree")
         self.assertEqual(r["target"]["options"], {"effort": "medium"})
         self.assertEqual(r["review"]["target"]["model"], "gpt-6.2-sol")
         self.assertEqual(r["review"]["runtimeMode"], "approval-required")
@@ -78,17 +81,35 @@ class Routing(unittest.TestCase):
         r = route("complex", level="xhigh")
         self.assertEqual(r["target"]["options"], {"effort": "xhigh"})
         self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
+        self.assertEqual(r["review"]["author"], "fable")
+
+    def test_actual_author_selects_reviewer(self):
+        r = route("complex", author="astra", mode="check")
+        self.assertEqual(r["target"], route("complex", mode="check")["target"])
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        self.assertEqual(r["review"]["target"]["model"], "claude-fable-5-2")
+        self.assertEqual(r["review"]["author"], "astra")
+
+        r = route("feature", worker="sol", author="sonnet", review=True)
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
+        self.assertEqual(r["review"]["author"], "sonnet")
 
     def test_small_change_reviewer_needs_author(self):
         with self.assertRaises(ValueError):
             route("tiny", review=True)
-        r = route("tiny", worker="sonnet", review=True)
-        self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
+        for author_arg in ("worker", "author"):
+            with self.subTest(author_arg=author_arg):
+                r = route("tiny", review=True, **{author_arg: "sonnet"})
+                self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
+                self.assertEqual(r["review"]["author"], "sonnet")
 
     def test_lead_stays_in_own_checkout(self):
-        self.assertEqual(route("risk", git=True)["isolation"], "shared")
+        r = route("risk", git=True, pieces=3)
+        self.assertEqual(r["isolation"], "shared")
+        self.assertEqual(r["builder_isolation"], "worktree")
+        self.assertEqual(r["max_parallel_builders"], 3)
         with self.assertRaises(ValueError):
-            route("complex", worker="sonnet")
+            route("complex", worker="sonnet", author="astra")
 
     def test_docs_review(self):
         r = route("docs", review_level="low")
@@ -102,6 +123,15 @@ class Routing(unittest.TestCase):
         r = json.loads(output)
         self.assertEqual(r["target"]["options"], {"reasoningEffort": "low"})
         self.assertEqual(r["review"]["target"]["options"], {"effort": "high"})
+
+    def test_author_cli(self):
+        output = subprocess.check_output([
+            sys.executable, "-B", str(Path(__file__).with_name("route.py")),
+            "tiny", "--author", "sonnet", "--review",
+        ])
+        r = json.loads(output)
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
+        self.assertEqual(r["review"]["author"], "sonnet")
 
 
 if __name__ == "__main__":
