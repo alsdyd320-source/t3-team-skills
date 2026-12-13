@@ -18,6 +18,7 @@ MANIFEST = DATA / "install.json"
 START = b"<!-- t3-team-skills begin -->"
 END = b"<!-- t3-team-skills end -->"
 SKILLS = ("t3-team", "t3-team-check")
+ENV = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
 
 
 def source(name):
@@ -70,20 +71,35 @@ def write(path, content):
         temp.unlink(missing_ok=True)
 
 
+def eol(data, i):
+    """Index just after one line break at i, or i if there is none."""
+    return i + (2 if data.startswith(b"\r\n", i) else 1 if data.startswith(b"\n", i) else 0)
+
+
 def instructions(old, text, remove):
-    """Only edit the marked region. Accept the original standalone rules on first install."""
+    """Only edit the marked region. Fold a manual copy of the rules into it."""
     block = START + b"\n" + text.rstrip() + b"\n" + END + b"\n"
-    if START not in old and END not in old:
-        if remove:
-            return old
-        if old == text:
-            return block
-        return old + (b"\n" if old and not old.endswith(b"\n") else b"") + block
-    if old.count(START) != 1 or old.count(END) != 1 or old.index(START) > old.index(END):
-        raise ValueError("팀 지침의 시작과 끝 표시를 확인하세요.")
-    prefix, _, tail = old.partition(START)
-    suffix = tail.partition(END)[2].removeprefix(b"\r").removeprefix(b"\n")
-    return prefix + (b"" if remove else block) + suffix
+    marked = START in old or END in old
+    s = e = len(old)
+    if marked:
+        if old.count(START) != 1 or old.count(END) != 1 or old.index(START) > old.index(END):
+            raise ValueError("팀 지침의 시작과 끝 표시를 확인하세요.")
+        s, e = old.index(START), eol(old, old.index(END) + len(END))
+    if remove:
+        return old[:s] + old[e:]
+    body = text.strip()
+    pattern = b"|".join(map(re.escape, (body, body.replace(b"\n", b"\r\n"))))
+    copies = [m for m in re.finditer(pattern, old) if m.end() <= s or m.start() >= e]
+    if len(copies) > 1 or (not copies and body.split(b"\n", 1)[0].rstrip(b"\r") in old[:s] + old[e:]):
+        raise ValueError("표시 없는 팀 지침이 남아 있습니다. 수동 사본을 직접 지운 뒤 다시 실행하세요.")
+    if copies:
+        # Marked: drop the stray copy. Unmarked: swap it for an empty block filled below.
+        a, z = copies[0].start(), eol(old, copies[0].end())
+        empty = b"" if marked else START + b"\n" + END + b"\n"
+        return instructions(old[:a] + empty + old[z:], text, remove)
+    if marked:
+        return old[:s] + block + old[e:]
+    return old + (b"\n" if old and not old.endswith(b"\n") else b"") + block
 
 
 def configure(action, homes, previous):
@@ -100,6 +116,14 @@ def configure(action, homes, previous):
             hashes[str(path)] = digest(content)
         if old != new:
             changes[path] = (old, new)
+    for name, expected in previous.items():
+        path = Path(name)
+        old = None if name in hashes else read(path)
+        if old is None:
+            continue
+        if digest(old) != expected:
+            raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
+        changes[path] = (old, None)  # no longer installed by this checkout
     manifest = {"version": VERSION, "homes": homes, "hashes": hashes}
     encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
     current = read(MANIFEST)
@@ -138,12 +162,18 @@ def main():
         raise ValueError("설치 기록이 없습니다. 먼저 install.py를 실행하세요.")
     homes = installed.get("homes", {})
     if not homes:
-        for key, var, default in (("codex", "CODEX_HOME", ".codex"),
-                                  ("claude", "CLAUDE_CONFIG_DIR", ".claude")):
+        for key, (var, default) in ENV.items():
             if args.provider in (None, "both", key):
                 homes[key] = str(Path(os.environ.get(var) or HOME / default).expanduser().resolve())
     elif args.provider and set(homes) != ({"codex", "claude"} if args.provider == "both" else {args.provider}):
         raise ValueError("대상 변경 전 기존 설치를 제거하세요.")
+    elif args.action != "uninstall":
+        for key, path in homes.items():
+            var = ENV[key][0]
+            now = os.environ.get(var)
+            if now and str(Path(now).expanduser().resolve()) != path:
+                raise ValueError(f"{key} 설치 경로가 바뀌었습니다. 기록: {path}, 현재 {var}: {now}. "
+                                 f"기존 설치를 uninstall한 뒤 다시 install하거나 {var}를 해제하거나 원래 값으로 되돌리세요.")
     if args.action != "uninstall":
         subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "core"],
                        cwd=ROOT, check=True)

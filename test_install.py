@@ -1,4 +1,5 @@
 """Offline integration checks. Use disposable homes and a local Git origin."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,13 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("t3_install", ROOT / "install.py")
+install = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(install)
+RULES = install.source("core/session-rules.md")
+BODY = RULES.strip()
+BLOCK = install.START + b"\n" + RULES.rstrip() + b"\n" + install.END + b"\n"
+GIT = ("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid")
 
 
 class Distribution(unittest.TestCase):
@@ -31,7 +39,18 @@ class Distribution(unittest.TestCase):
     def command(self, *args, cwd=ROOT, fails=False):
         result = subprocess.run(args, cwd=cwd, env=self.env, capture_output=True)
         self.assertEqual(result.returncode != 0, fails, result.stderr.decode(errors="replace"))
+        self.stderr = result.stderr.decode(errors="replace")
         return result.stdout
+
+    def package(self, folder):
+        folder.mkdir(parents=True)
+        for name in ("install.py", "update.py", "VERSION"):
+            shutil.copyfile(ROOT / name, folder / name)
+        for name in ("skills", "core"):
+            shutil.copytree(ROOT / name, folder / name)
+
+    def manifest(self):
+        return json.loads((self.data / "install.json").read_bytes())
 
     def test_existing_rules_and_idempotence(self):
         rules = self.codex / "AGENTS.md"
@@ -84,6 +103,101 @@ class Distribution(unittest.TestCase):
         self.command(sys.executable, "update.py", cwd=client, fails=True)
         self.assertEqual((self.data / "route.py").read_bytes(), b"manual edit")
         self.assertEqual((client / "VERSION").read_text(), "1.0.9")
+
+    def test_update_refuses_foreign_or_missing_repository(self):
+        parent = self.base / "parent"
+        copy = parent / "tools/t3-team-skills"
+        self.package(copy)
+        self.command("git", "init", "-b", "main", cwd=parent)
+        self.command(*GIT, "commit", "--allow-empty", "-m", "base", cwd=parent)
+        self.command("git", "add", ".", cwd=parent)
+        self.command(*GIT, "commit", "-m", "package", cwd=parent)
+        self.command(*GIT, "tag", "-a", "v9.9.9", "-m", "tag", "HEAD~1", cwd=parent)
+        self.command("git", "remote", "add", "origin", str(parent), cwd=parent)
+        before = self.command("git", "rev-parse", "HEAD", cwd=parent)
+        self.command(sys.executable, "update.py", cwd=copy, fails=True)
+        self.assertIn("독립된 Git 체크아웃", self.stderr)
+        self.assertEqual(self.command("git", "rev-parse", "HEAD", cwd=parent), before)
+        self.assertEqual(self.command("git", "branch", "--show-current", cwd=parent), b"main\n")
+        plain = self.base / "zip/t3-team-skills"
+        self.package(plain)
+        self.command(sys.executable, "update.py", cwd=plain, fails=True)
+        self.assertIn("독립된 Git 체크아웃", self.stderr)
+        self.assertNotIn("Traceback", self.stderr)
+
+    def test_changed_home_is_rejected_but_uninstall_uses_record(self):
+        self.command(sys.executable, "install.py")
+        other = self.base / "other codex"
+        self.env["CODEX_HOME"] = str(other)
+        for args in ((), ("doctor",)):
+            self.command(sys.executable, "install.py", *args, fails=True)
+            self.assertIn(str(other), self.stderr)
+            self.assertIn(str(self.codex), self.stderr)
+        self.assertFalse(other.exists())
+        self.command(sys.executable, "install.py", "uninstall")
+        self.assertFalse((self.codex / "skills/t3-team/SKILL.md").exists())
+        self.assertFalse(other.exists())
+        self.env["CODEX_HOME"] = str(self.codex)
+        self.command(sys.executable, "install.py")
+        del self.env["CODEX_HOME"]
+        self.command(sys.executable, "install.py", "doctor")
+        self.assertFalse((self.home / ".codex").exists())
+
+    def test_stale_installed_file_is_removed_unless_modified(self):
+        self.command(sys.executable, "install.py")
+        stale = self.codex / "skills/old/SKILL.md"
+        stale.parent.mkdir(parents=True)
+        manifest = self.manifest()
+        manifest["hashes"][str(stale)] = install.digest(b"old")
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        stale.write_bytes(b"old")
+        self.command(sys.executable, "install.py", "doctor", fails=True)
+        self.command(sys.executable, "install.py")
+        self.assertFalse(stale.exists())
+        self.command(sys.executable, "install.py", "doctor")
+        manifest = self.manifest()
+        manifest["hashes"][str(stale)] = install.digest(b"old")
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        stale.write_bytes(b"mine")
+        self.command(sys.executable, "install.py", fails=True)
+        self.command(sys.executable, "install.py", "uninstall", fails=True)
+        self.assertEqual(stale.read_bytes(), b"mine")
+        stale.write_bytes(b"old")
+        self.command(sys.executable, "install.py", "uninstall")
+        self.assertFalse(stale.exists())
+
+    def test_manual_rules_are_folded_into_marked_block(self):
+        pre, post = b"pre\n", b"tail\n"
+        manual = pre + BODY + b"\n" + post
+        folded = pre + BLOCK + post
+        crlf = pre.replace(b"\n", b"\r\n") + BODY.replace(b"\n", b"\r\n") + b"\r\n" + post
+        stale_block = install.START + b"\n" + b"old rules\n" + install.END + b"\n"
+        for old, new in ((b"", BLOCK), (b"mine", b"mine\n" + BLOCK),
+                         (manual, folded), (BODY, BLOCK),
+                         (crlf, pre.replace(b"\n", b"\r\n") + BLOCK + post),
+                         (pre + BODY + b"\n" + stale_block + post, pre + BLOCK + post),
+                         (stale_block + pre + BODY + b"\n", BLOCK + pre)):
+            result = install.instructions(old, RULES, False)
+            self.assertEqual(result, new)
+            self.assertEqual(install.instructions(result, RULES, False), result)
+            self.assertEqual(result.count(BODY), 1)
+        self.assertEqual(install.instructions(manual, RULES, True), manual)
+        self.assertEqual(install.instructions(folded, RULES, True), pre + post)
+        title = BODY.split(b"\n")[0]
+        for old in (title + b"\nchanged\n", manual + manual, manual + title + b"\n",
+                    stale_block + title + b"\n"):
+            with self.assertRaises(ValueError):
+                install.instructions(old, RULES, False)
+
+    def test_doctor_reports_manual_rules(self):
+        self.command(sys.executable, "install.py")
+        (self.codex / "AGENTS.md").write_bytes(b"pre\n" + BODY + b"\n")
+        self.command(sys.executable, "install.py", "doctor", fails=True)
+        self.command(sys.executable, "install.py")
+        self.assertEqual((self.codex / "AGENTS.md").read_bytes(), b"pre\n" + BLOCK)
+        self.command(sys.executable, "install.py", "doctor")
+        (self.codex / "AGENTS.md").write_bytes(BLOCK + BODY + BODY)
+        self.command(sys.executable, "install.py", "doctor", fails=True)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,11 @@ def git(*args):
 def main():
     if len(sys.argv) > 2:
         sys.exit("Usage: python update.py [v1.0.0]")
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=ROOT,
+                         capture_output=True, text=True)
+    if top.returncode or Path(top.stdout.strip()).resolve() != ROOT:
+        sys.exit("이 폴더는 독립된 Git 체크아웃이 아닙니다(ZIP 다운로드이거나 다른 저장소 안에 있습니다). "
+                 "git clone으로 받은 폴더에서 실행하세요.")
     if git("status", "--porcelain"):
         sys.exit("로컬 변경을 보존하기 위해 중단합니다. 변경 내용을 먼저 확인하세요.")
     refs = git("ls-remote", "--refs", "--tags", "origin").splitlines()

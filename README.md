@@ -4,12 +4,12 @@ T3 Code에서 **작업 위임**과 **작업 위임 + 독립 리뷰**를 선택�
 
 ## 다른 PC에 설치
 
-Git, Python 3.10 이상, 이 비공개 저장소를 읽을 수 있는 GitHub 인증이 필요하다. GitHub CLI를 쓴다면 첫 사용 시 `gh auth login`과 `gh auth setup-git`으로 HTTPS 인증을 준비한다. 저장소를 사용할 수 있는 계정만 다운로드할 수 있다. T3 Code와 모델 제공사 로그인은 해당 PC에서 별도로 준비한다.
+Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그인 없이 받을 수 있다. 업데이트 기능을 쓰려면 ZIP 다운로드가 아니라 아래처럼 `git clone`으로 받는다. T3 Code와 모델 제공사 로그인은 해당 PC에서 별도로 준비한다.
 
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.0.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.0.1 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.0.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.0.1 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -29,8 +29,8 @@ py -3 install.py doctor
 ### 설치 대상과 보존 범위
 
 - 기본은 Codex와 Claude 둘 다다. 하나만 사용한다면 **첫 설치**에 `--provider codex` 또는 `--provider claude`를 붙인다.
-- Codex는 `CODEX_HOME` 또는 `~/.codex`, Claude는 `CLAUDE_CONFIG_DIR` 또는 `~/.claude` 아래에 설치한다. T3 Providers에 별도 홈을 지정했다면 첫 설치 전에 해당 환경 변수를 설정한다. 이후에는 로컬 설치 기록의 경로를 재사용한다.
-- 각 홈의 skills 폴더에 두 스킬을 복사하고 AGENTS.md 또는 CLAUDE.md에서 표시된 관리 영역만 갱신한다. 기존 개인 지침은 보존한다. 수정된 스킬 파일과 충돌하면 설치를 멈춘다. 원래의 동일한 수동 설치본은 첫 설치 때 관리 대상으로 등록된다.
+- Codex는 `CODEX_HOME` 또는 `~/.codex`, Claude는 `CLAUDE_CONFIG_DIR` 또는 `~/.claude` 아래에 설치한다. T3 Providers에 별도 홈을 지정했다면 첫 설치 전에 해당 환경 변수를 설정한다. 이후에는 로컬 설치 기록의 경로를 재사용한다. 환경 변수가 기록된 경로와 다른 폴더를 가리키면 install과 doctor가 멈춘다. 다른 계정 폴더로 옮기려면 `uninstall` 후 다시 설치한다. 한 번에 한 경로만 관리한다.
+- 각 홈의 skills 폴더에 두 스킬을 복사하고 AGENTS.md 또는 CLAUDE.md에서 표시된 관리 영역만 갱신한다. 기존 개인 지침은 보존한다. 수정된 스킬 파일과 충돌하면 설치를 멈춘다. 원래의 동일한 수동 설치본은 첫 설치 때 관리 대상으로 등록된다. 지침 파일에 표시 없이 들어 있던 동일한 팀 지침 사본은 관리 영역으로 합친다. 내용이 다른 수동 사본이 있으면 설치를 멈추므로 해당 구역을 직접 지운 뒤 다시 실행한다.
 - 실행 파일과 설치 기록은 `~/.local/share/t3-team`, 대화별 모드 값은 `~/.local/state/t3-team`에 저장한다. 로그인 정보, 프로젝트 코드, 대화 기록을 동기화하지 않는다. 별도 저장소의 TEAM.md, 검증 액션, T3 제공사 설정은 변경하지 않는다.
 - PowerShell 설치에서는 Python 명령을 해당 환경에 맞춰 기록한다. Python 3 표준 라이브러리만 사용하며 실행 중인 서비스를 재시작하지 않는다.
 
@@ -61,7 +61,7 @@ py -3 install.py doctor
 | `python3 install.py doctor` | 테스트를 실행하고 설치 파일과 체크아웃 비교 |
 | `python3 install.py uninstall` | 설치 파일과 관리 지침 영역 제거. 대화별 저장 상태와 개인 설정은 유지 |
 
-업데이트는 로컬 변경이 있으면 멈추며 설치용 체크아웃을 태그로 전환한다. 설치 전 기능 테스트를 실행하고, 쓰기 오류가 발생하면 이번에 바꾼 파일을 원상 복구한다. 사용자가 수정한 파일은 먼저 별도 보관한다. 업그레이드 후 에이전트 세션을 다시 시작한다. 신뢰할 수 있는 origin에서만 실행한다. 자동 백그라운드 업데이트는 사용하지 않는다.
+업데이트는 `git clone`으로 받은 독립 체크아웃에서만 동작한다. ZIP으로 받았거나 다른 Git 저장소 안에 풀어 둔 폴더에서는 아무것도 바꾸지 않고 멈춘다. 로컬 변경이 있으면 멈추며 설치용 체크아웃을 태그로 전환한다. 이전 버전으로 복귀하면 새 버전만 설치했던 파일을 지우되, 사용자가 수정한 파일이 있으면 멈춘다(복귀 대상이 v1.0.1 이상일 때). 설치 전 기능 테스트를 실행하고, 쓰기 오류가 발생하면 이번에 바꾼 파일을 원상 복구한다. 사용자가 수정한 파일은 먼저 별도 보관한다. 업그레이드 후 에이전트 세션을 다시 시작한다. 신뢰할 수 있는 origin에서만 실행한다. 자동 백그라운드 업데이트는 사용하지 않는다.
 
 ## 유지보수
 
