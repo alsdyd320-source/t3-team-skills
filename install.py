@@ -55,8 +55,19 @@ def read(path):
     return path.read_bytes() if path.exists() else None
 
 
+def locate(path):
+    """Real location of path. Reads and writes both go through it, so they see one file."""
+    if path.is_symlink():
+        raise ValueError(f"심볼릭 링크 대상은 자동 변경하지 않습니다. {path}")
+    real = path.resolve()
+    # Past a broken link, ".." resolves to a file that the given spelling cannot reach.
+    if os.path.lexists(path) != os.path.lexists(real):
+        raise ValueError(f"끊어진 링크가 있는 경로라서 중단합니다. {path}")
+    return real
+
+
 def write(path, content):
-    path = path.resolve()  # tempfile would collapse "link/.." without following the link
+    """path comes from locate(): tempfile would collapse "link/.." without following the link."""
     if content is None:
         path.unlink(missing_ok=True)
         return
@@ -111,22 +122,23 @@ def configure(action, homes, previous):
     # Compare real paths: the same file can be spelled through a symlinked home, and a
     # symlinked folder can lead outside the folders this installer owns.
     owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
-    recorded, current, kept = {}, {}, {MANIFEST.resolve()}
+    manifest_at = locate(MANIFEST)
+    recorded, current, kept = {}, {}, {manifest_at}
     for name, value in previous.items():
         if recorded.setdefault(Path(name).resolve(), value) != value:
             raise ValueError(f"설치 기록에 같은 파일의 해시가 서로 다르게 적혀 있어 중단합니다. {name}")
 
     def inside(path):
-        real = path.resolve()
+        real = locate(path)
         if real in kept or not any(real.is_relative_to(root) for root in owned):
             raise ValueError(f"관리 범위 밖의 경로라서 중단합니다. {path}")
         return real
 
     for path, content, shared in files(homes):
-        real = None if shared else inside(path)  # before reading anything through a stray link
-        old = read(path)
+        real = locate(path) if shared else inside(path)  # before reading through a stray link
+        old = read(real)
         if shared:
-            kept.add(path.resolve())
+            kept.add(real)
             new = instructions(old or b"", content, remove) or None
         else:
             if current.setdefault(real, content) != content:
@@ -136,42 +148,45 @@ def configure(action, homes, previous):
             new = None if remove else content
             hashes[str(path)] = digest(content)
         if old != new:
-            changes[path] = (old, new)
+            changes[real] = (path, old, new)
     for name, expected in previous.items():
         path = Path(name)
         if path.resolve() in current:
             continue
-        inside(path)
-        old = read(path)
+        real = inside(path)
+        old = read(real)
         if old is None:
             continue
         if digest(old) != expected:
             raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
-        changes[path] = (old, None)  # no longer installed by this checkout
+        changes[real] = (path, old, None)  # no longer installed by this checkout
     manifest = {"version": VERSION, "homes": homes, "hashes": hashes}
     encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
-    current = read(MANIFEST)
+    saved = read(manifest_at)
     updated = None if remove else encoded
-    if current != updated:
-        changes[MANIFEST] = (current, updated)
+    if saved != updated:
+        changes[manifest_at] = (MANIFEST, saved, updated)
     if action == "doctor":
         if changes:
-            raise ValueError("설치본과 체크아웃이 다릅니다. " + ", ".join(map(str, changes)))
+            raise ValueError("설치본과 체크아웃이 다릅니다. "
+                             + ", ".join(str(path) for path, _, _ in changes.values()))
         return
 
-    applied = []
+    applied, lost = [], []
     try:
-        for path, (old, new) in changes.items():
-            write(path, new)
-            applied.append((path, old))
-            if read(path) != new:
+        for real, (path, old, new) in changes.items():
+            write(real, new)
+            applied.append((real, old))
+            if read(path) != new:  # the given spelling must reach what was written
                 raise OSError(f"설치 결과가 일치하지 않습니다. {path}")
     except BaseException:
-        for path, old in reversed(applied):
+        for real, old in reversed(applied):
             try:
-                write(path, old)
+                write(real, old)
             except OSError:
-                pass  # keep restoring the rest
+                lost.append(str(real))  # keep restoring the rest
+        if lost:
+            print("복구하지 못한 파일:", ", ".join(lost), file=sys.stderr)
         raise
 
 
@@ -181,7 +196,7 @@ def main():
                         default="install", nargs="?")
     parser.add_argument("--provider", choices=("both", "codex", "claude"))
     args = parser.parse_args()
-    installed = json.loads(read(MANIFEST) or b"{}")
+    installed = json.loads(read(locate(MANIFEST)) or b"{}")
     if args.action == "version":
         print("checkout", VERSION, "installed", installed.get("version", "none"))
         return

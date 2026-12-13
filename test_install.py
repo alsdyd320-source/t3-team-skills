@@ -282,12 +282,36 @@ class Distribution(unittest.TestCase):
         self.codex.symlink_to(moved, target_is_directory=True)
         self.command(sys.executable, "install.py")
         self.command(sys.executable, "install.py", "doctor")
-        # "link/.." must be followed, not collapsed, when creating the temporary file.
+        # "link/.." must be followed, not collapsed, when creating temporary files.
         (self.home / "child").mkdir()
         (self.base / "hop").symlink_to(self.home / "child", target_is_directory=True)
-        install.write(self.base / "hop/../made/file", b"x")
-        self.assertEqual((self.home / "made/file").read_bytes(), b"x")
-        self.assertFalse((self.base / "made").exists())
+        self.env.update(HOME=f"{self.base}/hop/..", USERPROFILE=f"{self.base}/hop/..")
+        (self.data / "workflow.md").unlink()
+        self.command(sys.executable, "install.py")
+        self.command(sys.executable, "install.py", "doctor")
+        self.assertTrue((self.data / "workflow.md").is_file())
+        self.assertFalse((self.base / ".local").exists())
+
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_broken_link_with_dotdot_never_reaches_user_files(self):
+        skills = self.codex / "skills"
+        (skills / "actual").mkdir(parents=True)
+        (skills / "actual/SKILL.md").write_bytes(b"user")
+        (skills / "t3-team").symlink_to("absent/../actual", target_is_directory=True)
+        self.command(sys.executable, "install.py", fails=True)
+        self.assertIn("끊어진 링크", self.stderr)
+        self.assertEqual((skills / "actual/SKILL.md").read_bytes(), b"user")
+        self.assertFalse(self.data.exists())
+        (skills / "t3-team").unlink()
+        self.command(sys.executable, "install.py")
+        (self.data / "session.py").write_bytes(b"mine")
+        broken = f"{self.base}/absent/../{self.home.name}"
+        self.env.update(HOME=broken, USERPROFILE=broken)
+        for action in ("install", "doctor", "uninstall"):
+            self.command(sys.executable, "install.py", action, fails=True)
+            self.assertIn("끊어진 링크", self.stderr)
+        self.assertEqual((self.data / "session.py").read_bytes(), b"mine")
+        self.assertFalse((self.base / "absent").exists())
 
     def test_manual_rules_are_folded_into_marked_block(self):
         pre, post = b"pre\n", b"tail\n"
