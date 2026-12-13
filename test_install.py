@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -45,14 +46,26 @@ class Distribution(unittest.TestCase):
         self.stderr = result.stderr.decode(errors="replace")
         return result.stdout
 
-    def main(self, action):
+    def main(self, *args):
         """install.py in this process, without the slow core tests that every run repeats."""
         with mock.patch.multiple(install, HOME=self.home, DATA=self.data,
                                  MANIFEST=self.data / "install.json"), \
                 mock.patch.dict(os.environ, self.env), \
-                mock.patch.object(sys, "argv", ["install.py", action]), \
-                mock.patch.object(install.subprocess, "run"), redirect_stdout(io.StringIO()):
+                mock.patch.object(sys, "argv", ["install.py", *args]), \
+                mock.patch.object(install.subprocess, "run"), \
+                redirect_stdout(io.StringIO()) as out:
             install.main()
+        return out.getvalue()
+
+    def refused(self, message, *args):
+        """The command fails with this message and changes no file."""
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, message):
+            self.main(*args)
+        self.assertEqual(self.snapshot(), before)
+
+    def snapshot(self):
+        return {path: path.read_bytes() for path in self.base.rglob("*") if path.is_file()}
 
     def package(self, folder):
         folder.mkdir(parents=True)
@@ -452,6 +465,164 @@ class Distribution(unittest.TestCase):
                 self.main("doctor")
                 self.main("uninstall")
                 self.assertEqual(rules.read_bytes() if rules.exists() else None, left)
+
+    def test_first_install_to_several_homes(self):
+        other = self.base / "codex b"
+        out = self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
+        self.assertEqual(out, f"install {install.VERSION} OK codex x2, claude\n")
+        self.assertEqual(self.manifest()["homes"],
+                         {"codex": [str(self.codex), str(other)], "claude": str(self.claude)})
+        for home in (self.codex, other):
+            self.assertEqual((home / "AGENTS.md").read_bytes(), BLOCK)
+            for skill in install.SKILLS:
+                self.assertTrue((home / "skills" / skill / "SKILL.md").is_file())
+                self.assertTrue((home / "skills" / skill / "agents/openai.yaml").is_file())
+        self.assertEqual((self.claude / "CLAUDE.md").read_bytes(), BLOCK)
+        first = self.snapshot()
+        self.main("install")
+        self.main("install", "--codex-home", str(other), "--codex-home", str(self.codex))
+        self.main("doctor")
+        self.assertEqual(self.snapshot(), first)
+        (other / "skills/t3-team/SKILL.md").unlink()
+        self.refused("다릅니다", "doctor")
+        self.main("install")
+        self.assertEqual(self.snapshot(), first)
+        self.main("uninstall")
+        self.assertEqual(self.snapshot(), {})
+
+    def test_home_is_added_once_and_removed_alone(self):
+        other = self.base / "codex b"
+        self.main("install")
+        self.assertEqual(self.manifest()["homes"],  # the form that v1.0.x reads
+                         {"codex": str(self.codex), "claude": str(self.claude)})
+        alone = self.snapshot()
+        for old in (None, b"mine", b"mine\r\n"):
+            with self.subTest(old=old):
+                if old is not None:
+                    other.mkdir(exist_ok=True)
+                    (other / "AGENTS.md").write_bytes(old)
+                self.main("install", "--codex-home", str(other))
+                self.assertEqual(self.manifest()["homes"]["codex"], [str(self.codex), str(other)])
+                self.assertTrue((other / "skills/t3-team/SKILL.md").is_file())
+                self.main("doctor")
+                if os.name != "nt":
+                    alias = self.base / "alias"
+                    alias.symlink_to(other, target_is_directory=True)
+                    added = self.snapshot()
+                    self.main("install", "--codex-home", str(alias))
+                    self.assertEqual(self.snapshot(), added)
+                    alias.unlink()
+                skill = other / "skills/t3-team/SKILL.md"
+                kept = skill.read_bytes()
+                skill.write_bytes(b"custom")
+                self.refused("보존", "uninstall", "--codex-home", str(other))
+                skill.write_bytes(kept)
+                out = self.main("uninstall", "--codex-home", str(other))
+                self.assertEqual(out, f"uninstall {install.VERSION} OK codex\n")
+                self.assertEqual(self.snapshot(),
+                                 alone if old is None else {**alone, other / "AGENTS.md": old})
+                self.main("doctor")
+        self.refused("기록에 없는", "uninstall", "--codex-home", str(other))
+        self.main("uninstall", "--codex-home", str(self.codex))
+        self.assertEqual(self.manifest()["homes"], {"claude": str(self.claude)})
+        self.main("doctor")
+        self.main("install", "--codex-home", str(self.codex))  # a provider without a record
+        self.main("doctor")
+        self.main("uninstall", "--codex-home", str(self.codex), "--claude-home", str(self.claude))
+        self.assertEqual(self.snapshot(), {other / "AGENTS.md": b"mine\r\n"})
+
+    def test_partial_uninstall_leaves_other_homes_as_they_are(self):
+        other = self.codex / "accounts/b"  # inside the home that is removed first
+        self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
+        manifest = self.manifest()
+        stale = self.codex / "skills/old/SKILL.md"
+        stale.parent.mkdir()
+        stale.write_bytes(b"old")
+        # The other homes hold an older version and an edit: not this command's business.
+        manifest["version"] = "1.0.1"
+        manifest["hashes"][str(stale)] = install.digest(b"old")
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        (self.data / "workflow.md").write_bytes(b"older")
+        (other / "skills/t3-team/SKILL.md").write_bytes(b"edited")
+        before = self.snapshot()
+        self.main("uninstall", "--codex-home", str(self.codex))
+        after = self.snapshot()
+        self.assertEqual(after, {path: before[path] if path.name != "install.json" else after[path]
+                                 for path in before if path.is_relative_to(other)
+                                 or not path.is_relative_to(self.codex)})
+        rest = self.manifest()
+        self.assertEqual((rest["version"], rest["homes"]["codex"]), ("1.0.1", str(other)))
+        self.assertEqual(rest["hashes"], {
+            name: value for name, value in manifest["hashes"].items()
+            if not Path(name).is_relative_to(self.codex / "skills")})
+        self.assertEqual(set(rest["rules"]), {str(other / "AGENTS.md"), str(self.claude / "CLAUDE.md")})
+
+    def test_partial_uninstall_keeps_files_shared_with_another_home(self):
+        # Codex and Claude in one folder: only the Codex metadata and rules go.
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.codex)
+        self.main("install")
+        self.main("uninstall", "--codex-home", str(self.codex))
+        self.main("doctor")
+        self.assertFalse((self.codex / "AGENTS.md").exists())
+        self.assertFalse((self.codex / "skills/t3-team/agents/openai.yaml").exists())
+        self.main("uninstall")
+        self.assertEqual(self.snapshot(), {})
+        if os.name == "nt":  # symlinks need extra rights on Windows
+            return
+        # Two accounts sharing one skills folder, whichever of them really holds it.
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.claude)
+        other = self.base / "codex b"
+        other.mkdir()
+        (other / "skills").symlink_to(self.codex / "skills", target_is_directory=True)
+        for gone, left in ((other, self.codex), (self.codex, other)):
+            with self.subTest(gone=gone):
+                self.env["CODEX_HOME"] = str(left)
+                self.main("install", "--codex-home", str(gone), "--codex-home", str(left))
+                self.main("doctor")
+                self.main("uninstall", "--codex-home", str(gone))
+                self.main("doctor")
+                self.assertTrue((left / "skills/t3-team/agents/openai.yaml").is_file())
+                self.assertFalse((gone / "AGENTS.md").exists())
+                self.main("uninstall")
+                self.assertEqual(self.snapshot(), {})
+
+    def test_failed_partial_uninstall_is_rolled_back(self):
+        other = self.base / "codex b"
+        self.main("install", "--codex-home", str(self.codex), "--codex-home", str(other))
+        before, write = self.snapshot(), install.write
+
+        def failing(path, *args):
+            if path.name == "install.json":
+                raise OSError("apply failed")
+            write(path, *args)
+
+        with mock.patch.object(install, "write", failing), \
+                self.assertRaisesRegex(OSError, "apply failed"):
+            self.main("uninstall", "--codex-home", str(other))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_environment_must_name_a_recorded_home(self):
+        other = self.base / "codex b"
+        self.main("install")
+        self.env["CODEX_HOME"] = str(other)
+        for action in ("install", "doctor"):
+            self.refused(f'--codex-home "{re.escape(str(other))}"', action)
+        self.refused("설치 경로가 바뀌었습니다", "install", "--codex-home", str(self.base / "c"))
+        self.main("install", "--codex-home", str(other))
+        for home in (other, self.codex):
+            self.env["CODEX_HOME"] = str(home)
+            self.main("install")
+            self.main("doctor")
+
+    def test_conflicting_home_options_are_refused(self):
+        home = str(self.claude)
+        self.refused("함께 쓸 수 없습니다", "install", "--provider", "codex", "--claude-home", home)
+        self.refused("비어 있습니다", "install", "--codex-home", "")
+        self.main("install", "--provider", "codex")
+        self.refused("경로를 받지 않습니다", "doctor", "--codex-home", str(self.codex))
+        self.refused("기존 설치를 제거", "install", "--provider", "both", "--claude-home", home)
+        self.main("install", "--claude-home", home)
+        self.main("doctor", "--provider", "both")
 
     def test_failed_install_restores_contents_and_modes(self):
         self.command(sys.executable, "install.py")

@@ -30,11 +30,26 @@ def source(name):
     return content.encode()
 
 
+def places(homes):
+    """(provider, home) pairs of a manifest, which holds one path or a list for each provider."""
+    for provider, paths in homes.items():
+        for path in [paths] if isinstance(paths, str) else paths:
+            yield provider, Path(path)
+
+
+def pack(found):
+    """The manifest form of {(provider, real path): home}. A lone home stays a string, the only
+    form that v1.0.x can read."""
+    homes = {}
+    for (provider, _), home in found.items():
+        homes.setdefault(provider, []).append(str(home))
+    return {provider: paths if len(paths) > 1 else paths[0] for provider, paths in homes.items()}
+
+
 def files(homes):
     for name in ("session.py", "route.py", "workflow.md"):
         yield DATA / name, source("core/" + name), False
-    for provider, path in homes.items():
-        base = Path(path)
+    for provider, base in places(homes):
         for skill in SKILLS:
             folder = "skills/" + skill + "/"
             yield base / folder / "SKILL.md", source(folder + "SKILL.md"), False
@@ -131,12 +146,31 @@ def instructions(old, text, remove, padded=False):
     return old + pad + block
 
 
-def configure(action, homes, previous, rules):
+def without(installed, gone, left):
+    """The manifest for the left homes once the gone ones are removed. The rest stays as it is."""
+    stay = {str(path) for path, _, _ in files(left)}  # Codex and Claude can share one home
+    drop = {str(path) for path, _, _ in files(gone)}
+    for _, home in places(gone):  # also files that only another version installed
+        drop.update(name for name in installed.get("hashes", {})
+                    if Path(name).is_relative_to(home / "skills"))
+    return {**installed, "homes": left,
+            **{key: {name: value for name, value in installed.get(key, {}).items()
+                     if name in stay or name not in drop} for key in ("hashes", "rules")}}
+
+
+def configure(action, homes, previous, rules, rest=None):
+    """homes, previous and rules cover what to act on. rest: the manifest of the homes that a
+    partial uninstall leaves alone."""
     remove = action == "uninstall"
     changes, hashes, placed = {}, {}, {}
     # Compare real paths: the same file can be spelled through a symlinked home, and a
     # symlinked folder can lead outside the folders this installer owns.
-    owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
+    left = rest["homes"] if rest else {}
+    owned = [DATA.resolve()] + [(home / "skills").resolve()
+                                for _, home in (*places(homes), *places(left))]
+    # Files that the remaining homes use, possibly through a shared skills folder.
+    held = {Path(name).resolve() for name in (*rest["hashes"], *(f[0] for f in files(left)))} \
+        if rest else set()
     manifest_at = locate(MANIFEST)
     recorded, current, kept = {}, {}, {manifest_at}
     spelled = {manifest_at: [MANIFEST]}  # every given path that must reach a written file
@@ -151,6 +185,8 @@ def configure(action, homes, previous, rules):
         return real
 
     for path, content, shared in files(homes):
+        if path.resolve() in held:
+            continue
         real = locate(path) if shared else inside(path)  # before reading through a stray link
         spelled.setdefault(real, []).append(path)
         old = read(real)
@@ -177,7 +213,7 @@ def configure(action, homes, previous, rules):
             changes[real] = (old, new)
     for name, expected in previous.items():
         path = Path(name)
-        if path.resolve() in current:
+        if path.resolve() in current or path.resolve() in held:
             continue
         real = inside(path)
         spelled.setdefault(real, []).append(path)
@@ -187,10 +223,10 @@ def configure(action, homes, previous, rules):
         if digest(old) != expected:
             raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
         changes[real] = (old, None)  # no longer installed by this checkout
-    manifest = {"version": VERSION, "homes": homes, "hashes": hashes, "rules": placed}
+    manifest = rest or {"version": VERSION, "homes": homes, "hashes": hashes, "rules": placed}
     encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
     saved = read(manifest_at)
-    updated = None if remove else encoded
+    updated = None if remove and not rest else encoded
     if saved != updated:
         changes[manifest_at] = (saved, updated)
     if action == "doctor":
@@ -224,6 +260,9 @@ def main():
     parser.add_argument("action", choices=("install", "doctor", "version", "uninstall"),
                         default="install", nargs="?")
     parser.add_argument("--provider", choices=("both", "codex", "claude"))
+    for key in ENV:
+        parser.add_argument(f"--{key}-home", action="append", default=[], metavar="PATH",
+                            help=f"{key} home to add, or to uninstall from; repeatable")
     args = parser.parse_args()
     installed = json.loads(read(locate(MANIFEST)) or b"{}")
     if args.action == "version":
@@ -231,25 +270,52 @@ def main():
         return
     if not installed and args.action != "install":
         raise ValueError("설치 기록이 없습니다. 먼저 install.py를 실행하세요.")
-    homes = installed.get("homes", {})
-    if not homes:
+    given = {key: getattr(args, key + "_home") for key in ENV}
+    if args.action == "doctor" and any(given.values()):
+        raise ValueError("doctor는 기록된 모든 홈을 검사하므로 홈 경로를 받지 않습니다.")
+    for key, paths in given.items():
+        if paths and args.provider not in (None, "both", key):
+            raise ValueError(f"--provider {args.provider}와 --{key}-home은 함께 쓸 수 없습니다.")
+        if not all(paths):  # an unset shell variable would otherwise mean the current folder
+            raise ValueError(f"--{key}-home 경로가 비어 있습니다.")
+        given[key] = [reach(Path(path).expanduser()) for path in paths]
+    before = list(places(installed.get("homes", {})))
+    recorded = {key for key, _ in before}
+    if not before:
         for key, (var, default) in ENV.items():
-            if args.provider in (None, "both", key):
-                homes[key] = str(reach(Path(os.environ.get(var) or HOME / default).expanduser()))
-    elif args.provider and set(homes) != ({"codex", "claude"} if args.provider == "both" else {args.provider}):
+            if not given[key] and args.provider in (None, "both", key):
+                given[key] = [reach(Path(os.environ.get(var) or HOME / default).expanduser())]
+    elif args.provider and recorded != ({"codex", "claude"} if args.provider == "both" else {args.provider}):
         raise ValueError("대상 변경 전 기존 설치를 제거하세요.")
-    elif args.action != "uninstall":
-        for key, path in homes.items():
-            var = ENV[key][0]
+    found = {}  # (provider, real path): the home as recorded, so that no real home is listed twice
+    for key, home in before:
+        found.setdefault((key, home.resolve()), home)
+    asked = [(key, path) for key, paths in given.items() for path in paths]
+    for pair in asked:
+        if before and args.action == "uninstall" and pair not in found:
+            raise ValueError(f"설치 기록에 없는 {pair[0]} 홈입니다. {pair[1]}")
+        found.setdefault(pair, pair[1])
+    if args.action != "uninstall":
+        for key, (var, _) in ENV.items():
             now = os.environ.get(var)
-            if now and Path(now).expanduser().resolve() != Path(path).resolve():
-                raise ValueError(f"{key} 설치 경로가 바뀌었습니다. 기록: {path}, 현재 {var}: {now}. "
-                                 f"기존 설치를 uninstall한 뒤 다시 install하거나 {var}를 해제하거나 원래 값으로 되돌리세요.")
+            if key in recorded and now and (key, Path(now).expanduser().resolve()) not in found:
+                known = ", ".join(str(home) for (name, _), home in found.items() if name == key)
+                raise ValueError(f"{key} 설치 경로가 바뀌었습니다. 기록: {known}, 현재 {var}: {now}. "
+                                 f'이 계정에도 설치하려면 install.py --{key}-home "{now}"로 추가하세요. '
+                                 f"아니면 {var}를 해제하거나 기록된 경로로 되돌리세요.")
+    hashes, rest = installed.get("hashes", {}), None
+    left = {pair: home for pair, home in found.items() if pair not in asked}
+    if args.action == "uninstall" and asked and left:
+        found = {pair: home for pair, home in found.items() if pair in asked}
+        rest = without(installed, pack(found), pack(left))
+        hashes = {name: value for name, value in hashes.items() if name not in rest["hashes"]}
+    homes = pack(found)
     if args.action != "uninstall":
         subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "core"],
                        cwd=ROOT, check=True)
-    configure(args.action, homes, installed.get("hashes", {}), installed.get("rules", {}))
-    print(args.action, VERSION, "OK", ", ".join(homes))
+    configure(args.action, homes, hashes, installed.get("rules", {}), rest)
+    print(args.action, VERSION, "OK", ", ".join(
+        key if isinstance(paths, str) else f"{key} x{len(paths)}" for key, paths in homes.items()))
 
 
 if __name__ == "__main__":
