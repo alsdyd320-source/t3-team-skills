@@ -1,5 +1,7 @@
 """Offline integration checks. Use disposable homes and a local Git origin."""
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("t3_install", ROOT / "install.py")
@@ -23,7 +26,7 @@ class Distribution(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        self.base = Path(temp.name).resolve()  # the installer records real paths
         self.home = self.base / "test home"
         self.codex = self.home / "alternate codex"
         self.claude = self.home / ".claude"
@@ -31,7 +34,7 @@ class Distribution(unittest.TestCase):
         self.codex.mkdir(parents=True)
         self.env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
                         CODEX_HOME=str(self.codex), CLAUDE_CONFIG_DIR=str(self.claude),
-                        PYTHONDONTWRITEBYTECODE="1", GIT_CONFIG_NOSYSTEM="1",
+                        PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8", GIT_CONFIG_NOSYSTEM="1",
                         GIT_CONFIG_GLOBAL=os.devnull)
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "PYTHONPATH"):
             self.env.pop(key, None)
@@ -41,6 +44,15 @@ class Distribution(unittest.TestCase):
         self.assertEqual(result.returncode != 0, fails, result.stderr.decode(errors="replace"))
         self.stderr = result.stderr.decode(errors="replace")
         return result.stdout
+
+    def main(self, action):
+        """install.py in this process, without the slow core tests that every run repeats."""
+        with mock.patch.multiple(install, HOME=self.home, DATA=self.data,
+                                 MANIFEST=self.data / "install.json"), \
+                mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(sys, "argv", ["install.py", action]), \
+                mock.patch.object(install.subprocess, "run"), redirect_stdout(io.StringIO()):
+            install.main()
 
     def package(self, folder):
         folder.mkdir(parents=True)
@@ -338,6 +350,17 @@ class Distribution(unittest.TestCase):
         self.command(sys.executable, "install.py", fails=True)
         self.assertFalse((self.codex / "skills/t3-team/SKILL.md").exists())
 
+    def test_failed_write_leaves_no_temporary_file(self):
+        target = self.home / "file"
+        target.write_bytes(b"kept")
+        with self.assertRaises(TypeError):
+            install.write(target, "not bytes")
+        self.assertEqual([p.name for p in self.home.iterdir() if p.is_file()], ["file"])
+        self.assertEqual(target.read_bytes(), b"kept")
+        # Removal keeps text typed on the marker line apart from what follows the region.
+        self.assertEqual(install.instructions(b"head" + BLOCK + b"tail\n", RULES, True),
+                         b"head\ntail\n")
+
     def test_manual_rules_are_folded_into_marked_block(self):
         pre, post = b"pre\n", b"tail\n"
         manual = pre + BODY + b"\n" + post
@@ -372,6 +395,103 @@ class Distribution(unittest.TestCase):
         self.command(sys.executable, "install.py", "doctor")
         (self.codex / "AGENTS.md").write_bytes(BLOCK + BODY + BODY)
         self.command(sys.executable, "install.py", "doctor", fails=True)
+
+    def test_uninstall_restores_the_original_rules_file(self):
+        rules = self.codex / "AGENTS.md"
+        for old in (None, b"", b"mine", b"mine\n", b"mine\n\n", b"a\r\nb", b"a\r\nb\r\n", b"a\r"):
+            with self.subTest(old=old):
+                rules.unlink(missing_ok=True)
+                if old is not None:
+                    rules.write_bytes(old)
+                self.main("install")
+                first = rules.read_bytes(), (self.data / "install.json").read_bytes()
+                for action in ("install", "doctor", "install", "doctor"):
+                    self.main(action)
+                self.assertEqual(first, (rules.read_bytes(),
+                                         (self.data / "install.json").read_bytes()))
+                self.main("uninstall")
+                self.assertEqual(rules.read_bytes() if rules.exists() else None, old)
+                self.assertFalse((self.claude / "CLAUDE.md").exists())
+
+    def test_uninstall_keeps_later_edits_to_the_rules_file(self):
+        rules = self.codex / "AGENTS.md"
+        for edited, left in ((b"mine\n" + BLOCK + b"tail\n", b"mine\ntail\n"),
+                             (b"mine\r\n" + BLOCK.replace(b"\n", b"\r\n"), b"mine"),
+                             (b"rewritten\n", b"rewritten\n"),  # block already gone
+                             (BLOCK, b""), (None, None)):
+            with self.subTest(edited=edited):
+                rules.write_bytes(b"mine")
+                self.main("install")
+                rules.unlink()
+                if edited is not None:
+                    rules.write_bytes(edited)
+                self.main("uninstall")
+                self.assertEqual(rules.read_bytes() if rules.exists() else None, left)
+        # A block deleted by the user is inserted anew, so the record is taken anew.
+        rules.write_bytes(b"mine")
+        self.main("install")
+        rules.write_bytes(b"")
+        self.main("install")
+        self.assertEqual(self.manifest()["rules"][str(rules)], {"created": False, "padded": False})
+        rules.write_bytes(BODY)  # a manual copy is swapped in place
+        self.main("install")
+        self.assertEqual(self.manifest()["rules"][str(rules)], {"created": False, "padded": False})
+
+    def test_rules_file_without_a_record_keeps_previous_behavior(self):
+        rules = self.codex / "AGENTS.md"
+        for old, left in ((b"mine", b"mine\n"), (b"", None)):
+            with self.subTest(old=old):
+                rules.write_bytes(old)
+                self.main("install")
+                manifest = self.manifest()
+                del manifest["rules"]
+                manifest["version"] = "1.0.1"
+                (self.data / "install.json").write_text(json.dumps(manifest))
+                self.main("install")
+                self.assertEqual(self.manifest()["rules"], {})
+                self.main("doctor")
+                self.main("uninstall")
+                self.assertEqual(rules.read_bytes() if rules.exists() else None, left)
+
+    def test_failed_install_restores_contents_and_modes(self):
+        self.command(sys.executable, "install.py")
+        rules = self.codex / "AGENTS.md"
+        rules.write_bytes(b"mine")
+        (self.data / "route.py").unlink()
+        manifest = self.manifest()
+        stale, stuck = (self.codex / "skills" / name / "SKILL.md" for name in ("old", "stuck"))
+        for path in (self.data / "workflow.md", stale, stuck):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"old")
+            path.chmod(0o644)
+            manifest["hashes"][str(path)] = install.digest(b"old")
+        record = self.data / "install.json"
+        record.write_text(json.dumps(manifest))
+        saved = record.read_bytes()
+        write, seen = install.write, []
+
+        def failing(path, content, *args):
+            if path == record.resolve():
+                raise OSError("apply failed")
+            if path == stuck.resolve() and content is not None:
+                raise OSError("restore failed")
+            seen.append((path, content))
+            write(path, content, *args)
+
+        err = io.StringIO()
+        with mock.patch.multiple(install, DATA=self.data, MANIFEST=record, write=failing), \
+                redirect_stderr(err), self.assertRaisesRegex(OSError, "apply failed"):
+            install.configure("install", manifest["homes"], manifest["hashes"], manifest["rules"])
+        self.assertIn((stale.resolve(), None), seen)  # it was deleted, then brought back
+        self.assertEqual(err.getvalue(), f"복구하지 못한 파일: {stuck.resolve()}\n")
+        self.assertFalse(stuck.exists())
+        self.assertEqual(rules.read_bytes(), b"mine")
+        self.assertFalse((self.data / "route.py").exists())
+        self.assertEqual(record.read_bytes(), saved)
+        for path in (self.data / "workflow.md", stale):
+            self.assertEqual(path.read_bytes(), b"old")
+            if os.name != "nt":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644)
 
 
 if __name__ == "__main__":

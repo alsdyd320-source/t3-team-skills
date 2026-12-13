@@ -71,18 +71,21 @@ def locate(path):
     return reach(path)
 
 
-def write(path, content):
-    """path comes from locate(): tempfile would collapse "link/.." without following the link."""
+def write(path, content, mode=None):
+    """path comes from locate(): tempfile would collapse "link/.." without following the link.
+    Without mode, an existing file keeps its own permissions."""
     if content is None:
         path.unlink(missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as f:
         temp = Path(f.name)
-        f.write(content)
     try:
-        if path.exists():
-            temp.chmod(stat.S_IMODE(path.stat().st_mode))
+        temp.write_bytes(content)  # inside try: a failed write must not leave a partial copy
+        if mode is None and path.exists():
+            mode = stat.S_IMODE(path.stat().st_mode)
+        if mode is not None:
+            temp.chmod(mode)
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
@@ -93,8 +96,9 @@ def eol(data, i):
     return i + (2 if data.startswith(b"\r\n", i) else 1 if data.startswith(b"\n", i) else 0)
 
 
-def instructions(old, text, remove):
-    """Only edit the marked region. Fold a manual copy of the rules into it."""
+def instructions(old, text, remove, padded=False):
+    """Only edit the marked region. Fold a manual copy of the rules into it.
+    padded: install put a line break before the region, so removal takes it back."""
     block = START + b"\n" + text.rstrip() + b"\n" + END + b"\n"
     marked = START in old or END in old
     s = e = len(old)
@@ -103,7 +107,11 @@ def instructions(old, text, remove):
             raise ValueError("팀 지침의 시작과 끝 표시를 확인하세요.")
         s, e = old.index(START), eol(old, old.index(END) + len(END))
     if remove:
-        return old[:s] + old[e:]
+        if padded and marked and e == len(old):  # text added below still needs the line break
+            return re.sub(rb"\r?\n\Z", b"", old[:s])
+        # Text typed on the marker's own line must not run into what follows the region.
+        glued = old[:s] and old[e:] and not old[:s].endswith((b"\n", b"\r"))
+        return old[:s] + (b"\n" if glued else b"") + old[e:]
     body = text.strip()
     # A copy must occupy whole lines, or an edited sentence would be taken for ours and deleted.
     pattern = (b"(?m)^(?:" + b"|".join(map(re.escape, (body, body.replace(b"\n", b"\r\n"))))
@@ -118,12 +126,14 @@ def instructions(old, text, remove):
         return instructions(old[:a] + empty + old[z:], text, remove)
     if marked:
         return old[:s] + block + old[e:]
-    return old + (b"\n" if old and not old.endswith(b"\n") else b"") + block
+    # After a lone CR, a bare LF would merge into CRLF and removal could not tell them apart.
+    pad = b"" if not old or old.endswith(b"\n") else b"\r\n" if old.endswith(b"\r") else b"\n"
+    return old + pad + block
 
 
-def configure(action, homes, previous):
+def configure(action, homes, previous, rules):
     remove = action == "uninstall"
-    changes, hashes = {}, {}
+    changes, hashes, placed = {}, {}, {}
     # Compare real paths: the same file can be spelled through a symlinked home, and a
     # symlinked folder can lead outside the folders this installer owns.
     owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
@@ -146,7 +156,16 @@ def configure(action, homes, previous):
         old = read(real)
         if shared:
             kept.add(real)
-            new = instructions(old or b"", content, remove) or None
+            before, record = old or b"", rules.get(str(path), {})
+            new = instructions(before, content, remove, record.get("padded", False))
+            if remove:
+                if not new and (old is None or record.get("created", True)):
+                    new = None
+            elif START not in before:  # first insertion: note what uninstall has to undo
+                record = {"created": old is None,
+                          "padded": new.startswith((before + b"\n", before + b"\r\n"))}
+            if record:
+                placed[str(path)] = record
         else:
             if current.setdefault(real, content) != content:
                 raise ValueError(f"서로 다른 파일이 같은 위치를 가리켜 중단합니다. {path}")
@@ -168,7 +187,7 @@ def configure(action, homes, previous):
         if digest(old) != expected:
             raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
         changes[real] = (old, None)  # no longer installed by this checkout
-    manifest = {"version": VERSION, "homes": homes, "hashes": hashes}
+    manifest = {"version": VERSION, "homes": homes, "hashes": hashes, "rules": placed}
     encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
     saved = read(manifest_at)
     updated = None if remove else encoded
@@ -183,15 +202,16 @@ def configure(action, homes, previous):
     applied, lost = [], []
     try:
         for real, (old, new) in changes.items():
+            mode = None if old is None else stat.S_IMODE(real.stat().st_mode)
             write(real, new)
-            applied.append((real, old))
+            applied.append((real, old, mode))
             for path in spelled[real]:  # each given spelling must reach what was written
                 if read(path) != new:
                     raise OSError(f"설치 결과가 일치하지 않습니다. {path}")
     except BaseException:
-        for real, old in reversed(applied):
+        for real, old, mode in reversed(applied):
             try:
-                write(real, old)
+                write(real, old, mode)
             except OSError:
                 lost.append(str(real))  # keep restoring the rest
         if lost:
@@ -228,7 +248,7 @@ def main():
     if args.action != "uninstall":
         subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "core"],
                        cwd=ROOT, check=True)
-    configure(args.action, homes, installed.get("hashes", {}))
+    configure(args.action, homes, installed.get("hashes", {}), installed.get("rules", {}))
     print(args.action, VERSION, "OK", ", ".join(homes))
 
 

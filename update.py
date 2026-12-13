@@ -52,6 +52,7 @@ def main():
     except BaseException:
         git("switch", branch) if branch else git("switch", "--detach", base)
         raise
+    sys.stdout.reconfigure(errors="backslashreplace")  # consoles that cannot show Korean
     print("설치 완료", tag)
 
 
