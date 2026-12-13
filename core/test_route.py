@@ -12,7 +12,7 @@ class Routing(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertNotIn("review", route(kind, mode="team"))
                 r = route(kind, mode="check")
-                self.assertEqual(r["review"]["runtimeMode"], "approval-required")
+                self.assertNotIn("runtimeMode", r["review"])  # supervision only when the user asks
                 self.assertNotEqual(r["review"]["target"]["providerInstanceId"],
                                     r["target"]["providerInstanceId"])
 
@@ -45,7 +45,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(r["builder_isolation"], "worktree")
         self.assertEqual(r["target"]["options"], {"effort": "medium"})
         self.assertEqual(r["review"]["target"]["model"], "gpt-6.2-sol")
-        self.assertEqual(r["review"]["runtimeMode"], "approval-required")
+        self.assertNotIn("runtimeMode", r["review"])  # supervision only when the user asks
 
     def test_review_independent_of_worker_effort(self):
         r = route("repeat", worker="sol", level="low", review=True)

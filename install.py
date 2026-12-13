@@ -55,15 +55,20 @@ def read(path):
     return path.read_bytes() if path.exists() else None
 
 
-def locate(path):
-    """Real location of path. Reads and writes both go through it, so they see one file."""
-    if path.is_symlink():
-        raise ValueError(f"심볼릭 링크 대상은 자동 변경하지 않습니다. {path}")
+def reach(path):
+    """Real location of path, refused when the given spelling cannot reach it."""
     real = path.resolve()
-    # Past a broken link, ".." resolves to a file that the given spelling cannot reach.
-    if os.path.lexists(path) != os.path.lexists(real):
+    # Past a broken link, ".." resolves to a place that the given spelling does not lead to.
+    if os.path.exists(path) != os.path.exists(real):
         raise ValueError(f"끊어진 링크가 있는 경로라서 중단합니다. {path}")
     return real
+
+
+def locate(path):
+    """Real location of a file. Reads and writes both go through it, so they see one file."""
+    if path.is_symlink():
+        raise ValueError(f"심볼릭 링크 대상은 자동 변경하지 않습니다. {path}")
+    return reach(path)
 
 
 def write(path, content):
@@ -124,6 +129,7 @@ def configure(action, homes, previous):
     owned = [DATA.resolve()] + [(Path(home) / "skills").resolve() for home in homes.values()]
     manifest_at = locate(MANIFEST)
     recorded, current, kept = {}, {}, {manifest_at}
+    spelled = {manifest_at: [MANIFEST]}  # every given path that must reach a written file
     for name, value in previous.items():
         if recorded.setdefault(Path(name).resolve(), value) != value:
             raise ValueError(f"설치 기록에 같은 파일의 해시가 서로 다르게 적혀 있어 중단합니다. {name}")
@@ -136,6 +142,7 @@ def configure(action, homes, previous):
 
     for path, content, shared in files(homes):
         real = locate(path) if shared else inside(path)  # before reading through a stray link
+        spelled.setdefault(real, []).append(path)
         old = read(real)
         if shared:
             kept.add(real)
@@ -148,37 +155,39 @@ def configure(action, homes, previous):
             new = None if remove else content
             hashes[str(path)] = digest(content)
         if old != new:
-            changes[real] = (path, old, new)
+            changes[real] = (old, new)
     for name, expected in previous.items():
         path = Path(name)
         if path.resolve() in current:
             continue
         real = inside(path)
+        spelled.setdefault(real, []).append(path)
         old = read(real)
         if old is None:
             continue
         if digest(old) != expected:
             raise ValueError(f"기존 파일을 보존하기 위해 중단합니다. {path}")
-        changes[real] = (path, old, None)  # no longer installed by this checkout
+        changes[real] = (old, None)  # no longer installed by this checkout
     manifest = {"version": VERSION, "homes": homes, "hashes": hashes}
     encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
     saved = read(manifest_at)
     updated = None if remove else encoded
     if saved != updated:
-        changes[manifest_at] = (MANIFEST, saved, updated)
+        changes[manifest_at] = (saved, updated)
     if action == "doctor":
         if changes:
             raise ValueError("설치본과 체크아웃이 다릅니다. "
-                             + ", ".join(str(path) for path, _, _ in changes.values()))
+                             + ", ".join(str(spelled[real][0]) for real in changes))
         return
 
     applied, lost = [], []
     try:
-        for real, (path, old, new) in changes.items():
+        for real, (old, new) in changes.items():
             write(real, new)
             applied.append((real, old))
-            if read(path) != new:  # the given spelling must reach what was written
-                raise OSError(f"설치 결과가 일치하지 않습니다. {path}")
+            for path in spelled[real]:  # each given spelling must reach what was written
+                if read(path) != new:
+                    raise OSError(f"설치 결과가 일치하지 않습니다. {path}")
     except BaseException:
         for real, old in reversed(applied):
             try:
@@ -206,7 +215,7 @@ def main():
     if not homes:
         for key, (var, default) in ENV.items():
             if args.provider in (None, "both", key):
-                homes[key] = str(Path(os.environ.get(var) or HOME / default).expanduser().resolve())
+                homes[key] = str(reach(Path(os.environ.get(var) or HOME / default).expanduser()))
     elif args.provider and set(homes) != ({"codex", "claude"} if args.provider == "both" else {args.provider}):
         raise ValueError("대상 변경 전 기존 설치를 제거하세요.")
     elif args.action != "uninstall":

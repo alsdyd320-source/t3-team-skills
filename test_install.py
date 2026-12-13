@@ -313,6 +313,31 @@ class Distribution(unittest.TestCase):
         self.assertEqual((self.data / "session.py").read_bytes(), b"mine")
         self.assertFalse((self.base / "absent").exists())
 
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_unreachable_provider_home_or_shared_spelling_is_refused(self):
+        actual = self.base / "actual"
+        actual.mkdir()
+        (actual / "AGENTS.md").write_bytes(b"mine\n")
+        (self.base / "link").symlink_to("absent/../actual", target_is_directory=True)
+        self.env["CODEX_HOME"] = str(self.base / "link")
+        self.command(sys.executable, "install.py", fails=True)
+        self.assertIn("끊어진 링크", self.stderr)
+        self.assertEqual((actual / "AGENTS.md").read_bytes(), b"mine\n")
+        self.assertFalse(self.data.exists())
+        # Claude listed last and unable to reach the skills it shares with Codex.
+        self.env["CODEX_HOME"] = str(self.codex)
+        self.command(sys.executable, "install.py")
+        manifest = self.manifest()
+        manifest["homes"] = {key: manifest["homes"][key] for key in ("claude", "codex")}
+        (self.data / "install.json").write_text(json.dumps(manifest))
+        shutil.rmtree(self.claude / "skills")
+        (self.claude / "skills").symlink_to(f"missing/../../{self.codex.name}/skills",
+                                            target_is_directory=True)
+        for skill in install.SKILLS:
+            (self.codex / "skills" / skill / "SKILL.md").unlink()
+        self.command(sys.executable, "install.py", fails=True)
+        self.assertFalse((self.codex / "skills/t3-team/SKILL.md").exists())
+
     def test_manual_rules_are_folded_into_marked_block(self):
         pre, post = b"pre\n", b"tail\n"
         manual = pre + BODY + b"\n" + post

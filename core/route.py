@@ -50,7 +50,7 @@ def route(kind, *, worker=None, author=None, review=False, git=False, level=None
         author = author or worker
         codex = MODELS[author][0] == "codex"
         reviewer = ("fable" if codex else "astra") if serious else ("sonnet" if codex else "sol")
-        result["review"] = {"role": "review", "runtimeMode": "approval-required",
+        result["review"] = {"role": "review",
                             "isolation": "shared", "author": author,
                             "target": target(reviewer, review_level or ("high" if serious else "medium"))}
     return result
