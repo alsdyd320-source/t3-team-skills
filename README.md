@@ -24,7 +24,7 @@ py -3 install.py
 py -3 install.py doctor
 ```
 
-설치 후 [T3 입력창 안내](https://t3.codes/docs/composer)에 따라 명령 팔레트에서 **Restart agent session**을 실행하고 입력창에서 `$t3-team`을 검색한다. Linux 환경에서 설치와 업데이트를 검증했다. Windows와 macOS의 실제 T3 연동은 아직 검증하지 않았다.
+설치 후 [T3 입력창 안내](https://t3.codes/docs/composer)에 따라 명령 팔레트에서 **Restart agent session**을 실행하고 입력창에서 `$t3-team`을 검색한다. Linux와 Windows에서 자동 테스트를 실행한다. Windows와 macOS의 실제 T3 연동은 아직 검증하지 않았다.
 
 ### 설치 대상과 보존 범위
 
@@ -107,7 +107,7 @@ python3 -B -m unittest discover -s core
 python3 -B test_install.py
 ```
 
-버전과 변경 기록을 갱신한 후 검증한 커밋에 VERSION과 일치하는 vX.Y.Z 태그를 붙인다. 공개된 태그는 이동하지 않는다. main에만 올린 변경은 설치용 update.py에 반영되지 않는다.
+버전과 변경 기록을 갱신한 후 검증한 커밋에 VERSION과 일치하는 vX.Y.Z 태그를 붙인다. 공개된 태그는 이동하지 않는다. main에만 올린 변경은 설치용 update.py에 반영되지 않는다. 푸시하면 GitHub Actions가 Linux와 Windows에서 같은 테스트를 실행한다.
 
 ## 라이선스
 
