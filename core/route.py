@@ -19,11 +19,6 @@ DEFAULT_CONFIG = {
     "providers": list(dict.fromkeys(provider for provider, _ in MODELS.values())),
     "models": {},
 }
-WORKERS = {"risk": ("astra", "fable", "opus"),
-           "complex": ("fable", "astra", "opus"),
-           "docs": ("neon", "sol", "sonnet")}
-# A Codex lead takes the mirror image of each order: builders come from the other family first.
-CODEX_LEAD = {"sol": "sonnet", "sonnet": "sol", "astra": "fable", "fable": "astra"}
 
 
 def validate_config(config):
@@ -92,9 +87,14 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
             raise ValueError("리뷰 대상의 구현 모델을 --author 또는 --worker로 지정하세요.")
     serious = kind in ("risk", "complex")
     if not worker:
-        candidates = WORKERS.get(kind, ("sol", "sonnet"))
-        if lead in ("astra", "sol"):
-            candidates = tuple(CODEX_LEAD.get(role, role) for role in candidates)
+        # Prefer the lead's family for decisions and the other family for implementation.
+        codex_lead = lead in (None, "astra", "sol")
+        if serious:
+            candidates = ("astra", "fable", "opus") if codex_lead else ("fable", "astra", "opus")
+        else:
+            candidates = ("sonnet", "sol") if codex_lead else ("sol", "sonnet")
+            if kind == "docs":
+                candidates = ("neon", *candidates)
         worker = next((role for role in candidates if MODELS[role][0] in providers), None)
         if worker is None:
             raise ValueError(f"No worker is available for {kind} with providers {providers}.")
@@ -150,7 +150,7 @@ if __name__ == "__main__":
     parser.add_argument("--pieces", type=int, default=1, help="independent implementation tasks")
     parser.add_argument("--worker", choices=MODELS)
     parser.add_argument("--author", choices=MODELS, help="actual author of the changes under review")
-    parser.add_argument("--lead", choices=MODELS, help="model of the lead agent")
+    parser.add_argument("--lead", choices=MODELS, help="lead model for recommendations (default: astra)")
     levels = ("low", "medium", "high", "xhigh")
     parser.add_argument("--level", choices=levels)
     parser.add_argument("--review-level", choices=levels, help="request review with independent effort")

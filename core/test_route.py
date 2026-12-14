@@ -40,7 +40,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(r["isolation"], "shared")
         self.assertEqual(r["builder_isolation"], "shared")
         self.assertNotIn("review", r)
-        self.assertEqual(r["target"]["options"], {"reasoningEffort": "low"})
+        self.assertEqual(r["target"]["options"], {"effort": "low"})
 
     def test_sonnet(self):
         r = route("feature", worker="sonnet", review=True, git=True)
@@ -81,14 +81,14 @@ class Routing(unittest.TestCase):
             route("docs", worker="neon", level="high")
 
     def test_complex(self):
-        r = route("complex", level="xhigh")
+        r = route("complex", lead="fable", level="xhigh")
         self.assertEqual(r["target"]["options"], {"effort": "xhigh"})
         self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
         self.assertEqual(r["review"]["author"], "fable")
 
     def test_actual_author_selects_reviewer(self):
-        r = route("complex", author="astra", mode="check")
-        self.assertEqual(r["target"], route("complex", mode="check")["target"])
+        r = route("complex", lead="fable", author="astra", mode="check")
+        self.assertEqual(r["target"]["model"], "claude-fable-5-2")
         self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
         self.assertEqual(r["review"]["target"]["model"], "claude-fable-5-2")
         self.assertEqual(r["review"]["author"], "astra")
@@ -119,18 +119,39 @@ class Routing(unittest.TestCase):
     def test_lead_family_sets_worker_order(self):
         for lead in ("astra", "sol", "fable", "opus", "sonnet", None):
             with self.subTest(lead=lead):
-                expected = "claude-sonnet-5-5" if lead in ("astra", "sol") else "gpt-6.2-sol"
+                expected = "claude-sonnet-5-5" if lead in (None, "astra", "sol") else "gpt-6.2-sol"
                 for kind in ("feature", "repeat", "tiny"):
                     self.assertEqual(route(kind, mode="team", lead=lead)["target"]["model"], expected)
-        self.assertEqual(route("feature")["target"]["model"], "gpt-6.2-sol")
+        self.assertEqual(route("feature")["target"]["model"], "claude-sonnet-5-5")
 
-    def test_codex_lead_complex_and_risky(self):
-        r = route("complex", lead="astra")
-        self.assertEqual(r["target"]["model"], "gpt-6.3-astra")
-        self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
-        r = route("risk", lead="astra")
-        self.assertEqual(r["target"]["model"], "claude-fable-5-2")
-        self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
+    def test_astra_keeps_design_and_risk_decisions(self):
+        for lead in (None, "astra", "sol"):
+            for kind, level in (("complex", "medium"), ("risk", "high")):
+                with self.subTest(lead=lead, kind=kind):
+                    r = route(kind, lead=lead)
+                    self.assertEqual(r["action"], "lead")
+                    self.assertEqual(r["target"]["model"], "gpt-6.3-astra")
+                    self.assertEqual(r["target"]["options"], {"reasoningEffort": level})
+                    self.assertEqual(r["review"]["author"], "astra")
+                    self.assertEqual(r["review"]["target"]["model"], "claude-fable-5-2")
+                    self.assertEqual(r["review"]["target"]["options"], {"effort": "high"})
+
+    def test_explicit_claude_lead_keeps_decisions(self):
+        for kind in ("complex", "risk"):
+            with self.subTest(kind=kind):
+                r = route(kind, lead="fable")
+                self.assertEqual(r["target"]["model"], "claude-fable-5-2")
+                self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
+
+    def test_risk_cli_defaults_to_astra_and_honors_worker(self):
+        for args in ((), ("--lead", "astra")):
+            with self.subTest(args=args):
+                output = self.run_cli("risk", *args)
+                self.assertEqual(output.returncode, 0, output.stderr)
+                self.assertEqual(json.loads(output.stdout)["target"]["model"], "gpt-6.3-astra")
+        r = route("risk", lead="astra", worker="opus")
+        self.assertEqual(r["target"]["model"], "claude-opus-5-5")
+        self.assertEqual(r["review"]["author"], "opus")
 
     def test_codex_lead_respects_providers_and_explicit_worker(self):
         config = {"providers": ["codex", "claudeAgent"]}
@@ -201,8 +222,8 @@ class Routing(unittest.TestCase):
     def test_model_overrides(self):
         config = {"models": {"sol": "custom-sol", "sonnet": "custom-sonnet"}}
         r = route("feature", mode="check", config=config)
-        self.assertEqual(r["target"]["model"], "custom-sol")
-        self.assertEqual(r["review"]["target"]["model"], "custom-sonnet")
+        self.assertEqual(r["target"]["model"], "custom-sonnet")
+        self.assertEqual(r["review"]["target"]["model"], "custom-sol")
 
     def test_claude_only(self):
         config = {"providers": ["claudeAgent"]}
@@ -314,8 +335,8 @@ class Routing(unittest.TestCase):
                               config_text='{"providers": ["claudeAgent"]}')
         self.assertEqual(output.returncode, 0, output.stderr)
         r = json.loads(output.stdout)
-        self.assertEqual(r["target"]["providerInstanceId"], "codex")
-        self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        self.assertEqual(r["target"]["providerInstanceId"], "claudeAgent")
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
         self.assertNotIn("same_family", r["review"])
 
     def test_cli_show_config(self):
