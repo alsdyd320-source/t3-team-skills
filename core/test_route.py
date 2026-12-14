@@ -106,6 +106,42 @@ class Routing(unittest.TestCase):
                 self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
                 self.assertEqual(r["review"]["author"], "sonnet")
 
+    def test_small_change_reviewer_uses_lead_as_author(self):
+        for review in ({"review": True}, {"review_level": "high"}):
+            with self.subTest(review=review):
+                r = route("tiny", lead="astra", **review)
+                self.assertEqual(r["review"]["author"], "astra")
+                self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        r = route("tiny", lead="astra", author="sonnet", review=True)
+        self.assertEqual(r["review"]["author"], "sonnet")
+
+    def test_lead_family_sets_worker_order(self):
+        for lead in ("astra", "sol", "fable", "opus", "sonnet", None):
+            with self.subTest(lead=lead):
+                expected = "claude-sonnet-5-5" if lead in ("astra", "sol") else "gpt-6.2-sol"
+                for kind in ("feature", "repeat", "tiny"):
+                    self.assertEqual(route(kind, mode="team", lead=lead)["target"]["model"], expected)
+        self.assertEqual(route("feature")["target"]["model"], "gpt-6.2-sol")
+
+    def test_codex_lead_complex_and_risky(self):
+        r = route("complex", lead="astra")
+        self.assertEqual(r["target"]["model"], "gpt-6.3-astra")
+        self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        r = route("risk", lead="astra")
+        self.assertEqual(r["target"]["model"], "claude-fable-5-2")
+        self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
+
+    def test_codex_lead_respects_providers_and_explicit_worker(self):
+        config = {"providers": ["codex", "claudeAgent"]}
+        self.assertEqual(route("docs", lead="astra")["target"]["model"], "gemini-4-neon")
+        self.assertEqual(route("docs", lead="astra", config=config)["target"]["model"],
+                         "claude-sonnet-5-5")
+        config = {"providers": ["codex"]}
+        self.assertEqual(route("feature", lead="astra", config=config)["target"]["model"],
+                         "gpt-6.2-sol")
+        self.assertEqual(route("feature", lead="astra", worker="sol")["target"]["model"],
+                         "gpt-6.2-sol")
+
     def test_lead_stays_in_own_checkout(self):
         r = route("risk", git=True, pieces=3)
         self.assertEqual(r["isolation"], "shared")
@@ -133,6 +169,11 @@ class Routing(unittest.TestCase):
         r = json.loads(output.stdout)
         self.assertEqual(r["review"]["target"]["providerInstanceId"], "codex")
         self.assertEqual(r["review"]["author"], "sonnet")
+
+    def test_lead_cli(self):
+        output = self.run_cli("feature", "--lead", "astra")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertEqual(json.loads(output.stdout)["target"]["model"], "claude-sonnet-5-5")
 
     def run_cli(self, *args, config_text=None):
         with TemporaryDirectory() as home:

@@ -280,6 +280,34 @@ class Distribution(unittest.TestCase):
         self.assertFalse(self.data.exists() and any(self.data.iterdir()))
 
     @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_doctor_accepts_both_spellings_of_a_symlinked_home(self):
+        alias = self.base / "alias"
+        alias.symlink_to(self.home, target_is_directory=True)
+        real = dict(self.env)
+        linked = dict(self.env, HOME=str(alias), USERPROFILE=str(alias))
+        record = self.data / "install.json"
+        path = self.data / "route.py"
+        for installed, checked in ((linked, real), (real, linked)):
+            with self.subTest(home=checked["HOME"]):
+                self.env = installed
+                self.command(sys.executable, "-B", "install.py", "install")
+                saved = record.read_bytes()
+                self.assertIn(str(Path(installed["HOME"]) / ".local/share/t3-team/route.py"),
+                              json.loads(saved)["hashes"])
+                self.env = checked
+                self.command(sys.executable, "-B", "install.py", "doctor")
+                self.assertEqual(record.read_bytes(), saved)
+        path.write_bytes(b"modified")
+        self.command(sys.executable, "-B", "install.py", "doctor", fails=True)
+        self.assertIn("route.py", self.stderr)
+        path.write_bytes((ROOT / "core/route.py").read_bytes())
+        self.command(sys.executable, "-B", "install.py", "doctor")
+        # Only the spelling is forgiven: any other difference in the record still shows.
+        record.write_bytes(saved.replace(b'"version": "', b'"version": "0'))
+        self.command(sys.executable, "-B", "install.py", "doctor", fails=True)
+        self.assertIn("install.json", self.stderr)
+
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
     def test_conflicting_records_and_shared_folders_are_refused(self):
         # Two skills that resolve to one folder cannot both be installed.
         (self.codex / "skills/t3-team").mkdir(parents=True)

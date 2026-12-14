@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.1.1 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.2.0 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.1.1 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.2.0 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -83,6 +83,8 @@ Codex나 Claude 한쪽만 켜면 다른 계열의 독립 리뷰를 할 수 없�
 | `$t3-team off` | 현재 대화의 유지 모드 해제 |
 
 일회성 요청은 기존 유지 모드를 바꾸지 않는다. 스킬은 T3의 대화 ID를 이용하고 지침에 따라 모델이 위임한다. 모델 변경이나 대화 압축 후에는 status로 확인한다. 독립된 Git 작업의 빌더 상한은 기본 4명이고, 공유 작업 폴더는 한 번에 한 명만 수정한다. 지원되지 않는 모델은 자동 대체하지 않는다. Grok Bot은 사용하지 않는다.
+
+메인 대화를 어떤 모델로 열었는지에 따라 작업자 순서가 달라진다. Claude 리드(Fable 등)는 일반 구현에 Sol, 고위험 작업에 Astra를 먼저 쓰고, Codex 리드(Astra 등)는 각각 Sonnet과 Fable을 먼저 쓴다. 여러 모듈 설계는 리드 계열의 상위 모델이 먼저다. 검토는 어느 쪽이든 작성자와 다른 계열이 맡는다. 리드가 자기 모델을 기준으로 판단하므로 바꿀 설정은 없다.
 
 ## 업데이트와 복구
 

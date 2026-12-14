@@ -231,6 +231,11 @@ def configure(action, homes, previous, rules, gone=None):
     encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
     saved = read(manifest_at)
     updated = None if action == "uninstall" else encoded
+    if action == "doctor" and saved is not None:
+        # The record spells its files through HOME as it was at install: compare real paths.
+        real = {Path(name).resolve(): value for name, value in hashes.items()}
+        if json.loads(saved) | {"hashes": recorded} == manifest | {"hashes": real}:
+            updated = saved
     if saved != updated:
         changes[manifest_at] = (saved, updated)
     if action == "doctor":
