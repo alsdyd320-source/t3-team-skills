@@ -112,6 +112,7 @@ class Routing(unittest.TestCase):
                 r = route("tiny", lead="astra", **review)
                 self.assertEqual(r["review"]["author"], "astra")
                 self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        self.assertEqual(route("tiny", lead="fable", review=True)["review"]["author"], "fable")
         r = route("tiny", lead="astra", author="sonnet", review=True)
         self.assertEqual(r["review"]["author"], "sonnet")
 
