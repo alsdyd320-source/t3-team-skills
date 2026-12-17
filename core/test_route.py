@@ -10,7 +10,7 @@ from route import route, validate_config
 
 class Routing(unittest.TestCase):
     def test_explicit_modes(self):
-        for kind in ("tiny", "repeat", "feature", "complex", "risk", "docs"):
+        for kind in ("tiny", "repeat", "feature", "build", "complex", "risk", "docs"):
             with self.subTest(kind=kind):
                 self.assertNotIn("review", route(kind, mode="team"))
                 r = route(kind, mode="check")
@@ -429,6 +429,157 @@ class Routing(unittest.TestCase):
         self.assertEqual(config["models"]["sol"],
                          {"providerInstanceId": "codex", "model": "custom", "enabled": True})
         self.assertFalse(config["models"]["sonnet"]["enabled"])
+
+    def roles(self, result):
+        """(worker, reviewer) model slugs of a recommendation."""
+        return tuple(part and part["target"]["model"] for part in (result, result.get("review")))
+
+    def test_build(self):
+        astra, opus, fable = "gpt-6.3-astra", "claude-opus-5-5", "claude-fable-5-2"
+        for lead, available, expected in (
+            (None, None, (opus, astra)), ("astra", None, (opus, astra)), ("sol", None, (opus, astra)),
+            ("fable", None, (astra, opus)), ("opus", None, (astra, opus)), ("sonnet", None, (astra, opus)),
+            ("astra", ["astra", "fable"], (astra, fable)),
+            ("fable", ["opus", "fable"], (opus, fable)),
+            ("astra", ["fable", "sol"], (fable, "gpt-6.2-sol")),
+        ):
+            with self.subTest(lead=lead, available=available):
+                r = route("build", lead=lead, git=True, available_models=available)
+                self.assertEqual(self.roles(r), expected)
+                self.assertEqual((r["action"], r["isolation"], r["builder_isolation"]),
+                                 ("implement", "worktree", "worktree"))
+                self.assertEqual(list(r["target"]["options"].values()), ["high"])
+                self.assertEqual(list(r["review"]["target"]["options"].values()), ["high"])
+        self.assertEqual(route("build")["isolation"], "shared")
+        r = route("build", level="medium", review_level="xhigh")
+        self.assertEqual(r["target"]["options"], {"effort": "medium"})
+        self.assertEqual(r["review"]["target"]["options"], {"reasoningEffort": "xhigh"})
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("build", available_models=["sol", "sonnet"])
+
+    def test_available_models_limit_every_recommendation(self):
+        for kind, args, available, expected in (
+            ("feature", {"mode": "check"}, ["astra", "opus", "sol"], ("gpt-6.2-sol", "claude-opus-5-5")),
+            ("feature", {"worker": "sonnet", "review": True}, ["sonnet", "astra"],
+             ("claude-sonnet-5-5", "gpt-6.3-astra")),
+            ("feature", {"mode": "check"}, ["astra", "opus"], ("claude-opus-5-5", "gpt-6.3-astra")),
+            ("feature", {"lead": "fable"}, ["astra", "opus"], ("gpt-6.3-astra", None)),
+            ("docs", {}, ["sonnet", "sol"], ("claude-sonnet-5-5", None)),
+            ("complex", {}, ["opus", "astra"], ("gpt-6.3-astra", "claude-opus-5-5")),
+            ("risk", {"lead": "fable"}, ["opus", "astra"], ("gpt-6.3-astra", "claude-opus-5-5")),
+        ):
+            with self.subTest(kind=kind, available=available):
+                r = route(kind, available_models=available, **args)
+                self.assertEqual(self.roles(r), expected)
+                self.assertNotIn("blocked", r.get("review", {}))
+        # The past author and the current lead need not be available.
+        r = route("tiny", review=True, lead="astra", available_models=["opus"])
+        self.assertEqual(r["review"]["author"], "opus")
+        self.assertTrue(r["review"]["same_family"])
+        r = route("risk", review_only=True, author="fable", available_models=["astra"])
+        self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
+        # Intersected with providers, and risk stays blocked without a cross-family reviewer.
+        config = {"providers": ["codex"]}
+        r = route("risk", available_models=["astra", "opus"], config=config)
+        self.assertEqual(self.roles(r), ("gpt-6.3-astra", "gpt-6.3-astra"))
+        self.assertIs(r["review"]["blocked"], True)
+        r = route("risk", review_only=True, author="sol", available_models=["neon"])
+        self.assertEqual(r["review"]["reason"], "no_reviewer")
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("feature", available_models=["opus"], config=config)
+
+    def test_invalid_available_models(self):
+        for available in ([], "astra", ["other"], ["astra", ""], [["astra"]]):
+            with self.subTest(available=available), self.assertRaisesRegex(ValueError, "available models"):
+                route("tiny", available_models=available)
+
+    def test_explicit_worker_must_be_available(self):
+        with self.assertRaisesRegex(ValueError, "Worker 'opus'.*available models"):
+            route("build", worker="opus", available_models=["astra", "fable"])
+
+    def test_named_reviewer_constrains_automatic_worker(self):
+        self.assertEqual(self.roles(route("build", reviewer="opus")),
+                         ("gpt-6.3-astra", "claude-opus-5-5"))
+
+    def test_risk_does_not_silently_downgrade_review(self):
+        for author, available in (("astra", ["astra", "sonnet"]), ("opus", ["sol"])):
+            r = route("risk", review_only=True, author=author, available_models=available)
+            self.assertTrue(r["review"]["blocked"])
+
+    def test_explain(self):
+        r = self.run_cli("build", "--reviewer", "opus", "--level", "medium",
+                         "--available-models", "astra,opus", "--explain")
+        details = json.loads(r.stdout)["selection"]
+        self.assertEqual(details["worker"]["effort_source"], "explicit")
+        self.assertEqual(details["reviewer"]["model_source"], "explicit")
+        self.assertEqual(details["reviewer"]["effort_source"], "task_default")
+        self.assertEqual(details["availability"], "provided")
+        r = self.run_cli("risk", "--review-only", "--author", "astra", "--explain",
+                         "--available-models", "sonnet")
+        self.assertEqual(json.loads(r.stdout)["selection"]["reviewer"]["blocked"], "no_reviewer")
+
+    def test_reviewer_does_not_reassign_decisions(self):
+        for kind in ("risk", "complex"):
+            for lead, reviewer in (("astra", "astra"), ("fable", "opus")):
+                with self.subTest(kind=kind, lead=lead), self.assertRaisesRegex(ValueError, "same family"):
+                    route(kind, lead=lead, reviewer=reviewer, available_models=["astra", "fable", "opus"])
+
+    def test_tiny_reviewer_uses_actual_implementation(self):
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("tiny", lead="astra", reviewer="opus", available_models=["opus"])
+        r = route("tiny", lead="astra", reviewer="opus", available_models=["opus", "sol"])
+        self.assertEqual(r["review"]["author"], "sol")
+        self.assertEqual(self.roles(r), ("gpt-6.2-sol", "claude-opus-5-5"))
+
+    def test_explicit_reviewer(self):
+        r = route("build", worker="astra", reviewer="fable")
+        self.assertEqual(self.roles(r), ("gpt-6.3-astra", "claude-fable-5-2"))
+        r = route("feature", reviewer="astra", review_level="low")  # requests the review by itself
+        self.assertEqual(r["review"]["target"],
+                         {"providerInstanceId": "codex", "model": "gpt-6.3-astra",
+                          "options": {"reasoningEffort": "low"}})
+        r = route("risk", review_only=True, author="astra", reviewer="opus")
+        self.assertEqual(r["review"]["target"]["model"], "claude-opus-5-5")
+        self.assertNotIn("blocked", r["review"])
+        r = route("tiny", lead="astra", reviewer="opus")
+        self.assertEqual(r["action"], "implement")
+        self.assertEqual(r["review"]["author"], "astra")
+        for kind, args, message in (
+            ("feature", {"mode": "team", "reviewer": "sol"}, "--mode check"),
+            ("feature", {"worker": "sol", "reviewer": "astra"}, "same family"),
+            ("risk", {"review_only": True, "author": "opus", "reviewer": "fable"}, "same family"),
+            ("feature", {"reviewer": "neon"}, "Neon"),
+            ("build", {"worker": "astra", "reviewer": "opus", "available_models": ["astra", "fable"]},
+             "Reviewer 'opus'.*available models"),
+            ("feature", {"worker": "sol", "reviewer": "opus", "config": {"providers": ["codex"]}},
+             "Reviewer 'opus'.*disabled"),
+            ("tiny", {"reviewer": "opus"}, "--author"),
+        ):
+            with self.subTest(kind=kind, args=args), self.assertRaisesRegex(ValueError, message):
+                route(kind, **args)
+
+    def test_available_models_and_reviewer_cli(self):
+        output = self.run_cli("build", "--git", "--lead", "fable", "--available-models", "astra,opus,sol")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertEqual(self.roles(json.loads(output.stdout)), ("gpt-6.3-astra", "claude-opus-5-5"))
+        output = self.run_cli("risk", "--review-only", "--author", "astra", "--reviewer", "opus")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertEqual(json.loads(output.stdout)["review"]["target"]["model"], "claude-opus-5-5")
+        output = self.run_cli("--show-config", "--providers", "codex", "--available-models", "astra,opus")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        models = json.loads(output.stdout)["models"]
+        self.assertEqual([role for role in models if models[role]["enabled"]], ["astra"])
+        for args, message in (
+            (("feature", "--available-models", ""), "available models"),
+            (("--show-config", "--available-models", "astra,other"), "other"),
+            (("feature", "--mode", "team", "--reviewer", "sol"), "--mode check"),
+            (("feature", "--worker", "sol", "--reviewer", "astra"), "same family"),
+        ):
+            with self.subTest(args=args):
+                output = self.run_cli(*args)
+                self.assertEqual(output.returncode, 2)
+                self.assertEqual(output.stdout, "")
+                self.assertIn(message, output.stderr)
 
 
 if __name__ == "__main__":

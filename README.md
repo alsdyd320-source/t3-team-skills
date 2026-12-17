@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.3.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.4.0 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.3.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.4.0 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -94,6 +94,28 @@ Codex나 Claude 계정 폴더가 여러 개면 `--codex-home`, `--claude-home`�
 기존 변경의 검토자만 추천받으려면 `python3 ~/.local/share/t3-team/route.py tiny --review-only --author sol`을 쓴다. 실제 작성자는 필수이며 빌더용 `--git`, `--pieces`, `--worker`, `--level`은 함께 쓸 수 없다. 고위험 작업의 교차 검토가 불가능하면 `review.blocked`가 참이다. 이때 리드는 완료를 보류한다. 후보가 전혀 없으면 검토 대상 모델도 출력되지 않는다.
 
 예를 들어 `python3 ~/.local/share/t3-team/route.py risk --lead astra --git`은 Astra high와 검토자 Fable high를 추천한다. `--worker`는 작업자를 직접 지정한다. 실제 작성자가 다르면 `--author`를 지정해 그 작성자를 기준으로 검토자를 고른다.
+
+### 복잡한 구현과 모델 선택
+
+설계가 확정된 리팩터링은 `build`, 설계 판단은 `complex`, 고위험 판단은 `risk`로 구분한다. `build`는 Codex 리드일 때 Opus, Claude 리드일 때 Astra를 먼저 고려한다. 리드가 구현 난이도와 회귀 위험을 따로 판단하고 최종 보고에 모델과 추론 수준을 선택한 이유를 적는다.
+
+```bash
+python3 ~/.local/share/t3-team/route.py build --mode check --lead astra --git --available-models astra,opus,sol --level medium --review-level high --explain
+python3 ~/.local/share/t3-team/route.py build --review-only --author astra --reviewer opus --available-models opus
+```
+
+`--available-models`는 T3에서 확인한 역할 이름을 쉼표로 구분해 전달한다. 제공사와 실제 모델 ID 및 지원 옵션은 리드가 확인한다. 목록을 생략하면 설정에만 의존한다. 도구는 구독 잔량을 조회하거나 모델을 직접 호출하지 않는다.
+
+### 구현자 답변과 Neon 자문
+
+독립 검토에서 지적이 나오면 구현자가 한 번 답할 기회를 갖는다. 리드가 실제 요구와 테스트로도 결론을 내리지 못한 중요 쟁점만 중재한다. 예를 들어 Opus의 구현과 Astra의 설계 검토가 충돌한 경우 아래처럼 다음 조치를 확인한다.
+
+```bash
+python3 ~/.local/share/t3-team/route.py dispute --author opus --reviewer astra --issue architecture --response contest --evidence inconclusive --available-models neon
+python3 ~/.local/share/t3-team/route.py verify --author opus --scope requirements --available-models neon
+```
+
+`verify`는 요구사항, 설계, 문서에 대한 추가 자문이다. 두 명령 모두 상태를 저장하지 않는다. 리드는 [위임 절차](core/workflow.md)에 따라 같은 쟁점의 중재 요청은 한 번으로 제한하고, 이미 중재한 쟁점은 `dispute`에서만 `--mediated`를 지정한다. 두 명령 모두 Neon이 공동 작성이나 검토에 참여했다면 `--neon-involved`를 지정한다. 자문에는 Antigravity의 `gemini-4-neon`만 허용한다. 자문이 불가능하면 리드에게 돌리고, 중대·보안·데이터 쟁점이 해결될 때까지 완료를 보류한다. 자문은 독립 리뷰를 대체하지 않는다.
 
 ## 업데이트와 복구
 
