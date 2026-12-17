@@ -26,9 +26,15 @@ def session(action, mode=None):
         saved = None
     elif action == "on":
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with NamedTemporaryFile("w", dir=root, delete=False) as f:
-            f.write(mode)
-        Path(f.name).replace(state)
+        temp = NamedTemporaryFile("w", dir=root, delete=False)
+        path = Path(temp.name)
+        try:
+            with temp:
+                temp.write(mode)
+            path.replace(state)
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
         saved = mode
     else:
         try:

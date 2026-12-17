@@ -62,12 +62,12 @@ Codex나 Claude 계정 폴더가 여러 개면 `--codex-home`, `--claude-home`�
 
 | 키 | 의미 |
 | --- | --- |
-| `max_parallel_builders` | 동시에 구현하는 빌더 상한. 1~8, 기본 4 |
+| `max_parallel_builders` | 동시에 구현하는 빌더 상한. 기존 설정 1~8을 읽으며 실제 상한은 4명이다. `--show-config`의 `effective_max_parallel_builders`로 확인한다. |
 | `max_review_rounds` | 독립 리뷰 최대 횟수. 1~5, 기본 3 |
 | `providers` | 사용할 제공사. 구독하지 않는 제공사를 빼면 그 모델은 추천하지 않는다 |
 | `models` | 역할(`sol`, `astra`, `sonnet`, `opus`, `fable`, `neon`)별 모델 ID 교체 |
 
-Codex나 Claude 한쪽만 켜면 다른 계열의 독립 리뷰를 할 수 없으므로 같은 계열의 다른 모델이 검토하고 결과 보고에 그 사실이 표시된다. 두 모델 ID를 같은 값으로 바꿔 두었다면 같은 모델이 검토한다. `antigravity`만 켜면 검토자가 없어 리뷰 추천이 실패한다. `python3 ~/.local/share/t3-team/route.py --show-config`로 적용된 값을 확인한다.
+일반 작업에서 Codex나 Claude 한쪽만 켜면 다른 계열의 독립 리뷰를 할 수 없으므로 같은 계열의 다른 모델이 검토하고 결과 보고에 그 사실이 표시된다. 두 모델 ID를 같은 값으로 바꿔 두었다면 같은 모델이 검토한다. `antigravity`만 켜면 검토자가 없어 리뷰 추천이 실패한다. `python3 ~/.local/share/t3-team/route.py --show-config`로 적용된 값을 확인한다.
 
 ## 사용법
 
@@ -91,6 +91,8 @@ Codex나 Claude 한쪽만 켜면 다른 계열의 독립 리뷰를 할 수 없�
 | Codex (Astra, Sol) | Sonnet | Astra | Fable 또는 Opus |
 | Claude (Fable, Opus, Sonnet) | Sol | Fable | Astra |
 
+기존 변경의 검토자만 추천받으려면 `python3 ~/.local/share/t3-team/route.py tiny --review-only --author sol`을 쓴다. 실제 작성자는 필수이며 빌더용 `--git`, `--pieces`, `--worker`, `--level`은 함께 쓸 수 없다. 고위험 작업의 교차 검토가 불가능하면 `review.blocked`가 참이다. 이때 리드는 완료를 보류한다. 후보가 전혀 없으면 검토 대상 모델도 출력되지 않는다.
+
 예를 들어 `python3 ~/.local/share/t3-team/route.py risk --lead astra --git`은 Astra high와 검토자 Fable high를 추천한다. `--worker`는 작업자를 직접 지정한다. 실제 작성자가 다르면 `--author`를 지정해 그 작성자를 기준으로 검토자를 고른다.
 
 ## 업데이트와 복구
@@ -108,6 +110,8 @@ Codex나 Claude 한쪽만 켜면 다른 계열의 독립 리뷰를 할 수 없�
 업데이트는 `git clone`으로 받은 독립 체크아웃에서만 동작한다. ZIP으로 받았거나 다른 Git 저장소 안에 풀어 둔 폴더에서는 아무것도 바꾸지 않고 멈춘다. 로컬 변경이 있으면 멈추며 설치용 체크아웃을 태그로 전환한다. 이전 버전으로 복귀하면 새 버전만 설치했던 파일을 지우되, 사용자가 수정한 파일이 있으면 멈춘다(복귀 대상이 v1.0.1 이상일 때). 설치 전 기능 테스트를 실행하고, 쓰기 오류가 발생하면 이번에 바꾼 파일을 원상 복구하고, 복구하지 못한 파일이 있으면 경로를 출력한다. 끊어진 심볼릭 링크 때문에 지정한 경로로는 닿지 않는 기존 파일은 건드리지 않고 멈춘다. 실패한 설치가 새로 만든 빈 폴더는 남을 수 있다. 사용자가 수정한 파일은 먼저 별도 보관한다. 업그레이드 후 에이전트 세션을 다시 시작한다. 신뢰할 수 있는 origin에서만 실행한다. 자동 백그라운드 업데이트는 사용하지 않는다.
 
 ## 유지보수
+
+`python3 -B check_install.py`로 설치본의 파일 누락, 내용 차이, 중복 지침을 한 번에 확인한다.
 
 설치용 복제본과 별도로 개발용 main 브랜치에서 코드를 수정한다. `skills/`는 스킬 정의, `core/`는 세션 상태와 모델 배정, 공통 지침 및 기능 테스트의 원본이다. 다른 프로젝트로 복사한 파일은 별도로 관리한다.
 

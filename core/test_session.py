@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from session import session
 
 
 class Session(unittest.TestCase):
@@ -39,6 +41,18 @@ class Session(unittest.TestCase):
             self.assertEqual(self.run_cli("status")["independent_review"], default == "check")
         self.assertEqual(self.run_cli("off")["saved"], "off")
         self.assertEqual(self.run_cli("off")["saved"], "off")
+
+    def test_replace_failure_preserves_saved_mode_and_removes_temp(self):
+        self.run_cli("on", "team")
+        folder = self.home / ".local/state/t3-team"
+        saved, = folder.iterdir()
+        with patch.object(Path, "home", return_value=self.home), \
+                patch.dict(os.environ, T3CODE_THREAD_ID="first"), \
+                patch.object(Path, "replace", side_effect=OSError("replace failed")):
+            with self.assertRaisesRegex(OSError, "replace failed"):
+                session("on", "check")
+        self.assertEqual(list(folder.iterdir()), [saved])
+        self.assertEqual(self.run_cli("status")["saved"], "team")
 
     def test_threads_are_isolated(self):
         self.run_cli("on", "check")

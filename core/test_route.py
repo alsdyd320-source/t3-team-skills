@@ -31,6 +31,54 @@ class Routing(unittest.TestCase):
         with self.assertRaises(ValueError):
             route("feature", pieces=0)
 
+    def test_review_only(self):
+        for kind in ("tiny", "feature", "risk"):
+            with self.subTest(kind=kind):
+                r = route(kind, review_only=True, author="sonnet")
+                self.assertEqual(set(r), {"action", "review"})
+                self.assertEqual(r["action"], "review")
+                self.assertEqual(r["review"],
+                                 route(kind, author="sonnet", review=True,
+                                       worker="fable" if kind == "risk" else "sol")["review"])
+        self.assertTrue(route("tiny", review_only=True, review=True, author="astra"))
+        for args in ({}, {"author": None, "lead": "astra"}, {"author": "sol", "worker": "sol"},
+                     {"author": "sol", "level": "low"}, {"author": "sol", "mode": "team"},
+                     {"author": "sol", "mode": "check"}):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                route("feature", review_only=True, **args)
+
+    def test_review_only_cli(self):
+        output = self.run_cli("risk", "--review-only", "--author", "astra",
+                              "--providers", "codex", "--review-level", "xhigh")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        r = json.loads(output.stdout)
+        self.assertEqual(set(r), {"action", "review"})
+        self.assertIs(r["review"]["blocked"], True)
+        self.assertEqual(r["review"]["target"]["options"], {"reasoningEffort": "xhigh"})
+        for extra in ((), ("--author", "sol", "--worker", "sol"), ("--author", "sol", "--level", "low"),
+                      ("--author", "sol", "--mode", "team"), ("--author", "sol", "--mode", "check")):
+            with self.subTest(extra=extra):
+                output = self.run_cli("feature", "--review-only", *extra)
+                self.assertEqual(output.returncode, 2)
+                self.assertEqual(output.stdout, "")
+                self.assertIn("--review-only", output.stderr)
+
+    def test_risk_without_any_reviewer(self):
+        output = self.run_cli("risk", "--review-only", "--author", "astra",
+                              "--providers", "antigravity")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        review = json.loads(output.stdout)["review"]
+        self.assertIs(review["blocked"], True)
+        self.assertNotIn("target", review)
+
+    def test_blocked_only_for_same_family_risk(self):
+        for providers in (["codex"], ["claudeAgent"]):
+            config = {"providers": providers}
+            self.assertIs(route("risk", config=config)["review"]["blocked"], True)
+            for kind in ("complex", "feature"):
+                self.assertNotIn("blocked", route(kind, mode="check", config=config)["review"])
+        self.assertNotIn("blocked", route("risk")["review"])
+
     def test_tiny(self):
         self.assertEqual(route("tiny"), {"action": "direct"})
         self.assertEqual(route("tiny", author="sonnet"), {"action": "direct"})
@@ -209,13 +257,35 @@ class Routing(unittest.TestCase):
                 capture_output=True, text=True,
             )
 
+    def test_direct_route_validates_config(self):
+        for config in ({"max_parallel_builders": -2}, {"providers": []}, [], {"unknown": 1}):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                route("feature", git=True, config=config)
+
+    def test_show_config_builder_limit(self):
+        for configured in (2, 4, 8):
+            result = self.run_cli("--show-config", config_text=json.dumps({"max_parallel_builders": configured}))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(result.stdout)
+            self.assertEqual(data["max_parallel_builders"], configured)
+            self.assertEqual(data["effective_max_parallel_builders"], min(configured, 4))
+
+    def test_review_only_rejects_builder_flags(self):
+        for flags in (("--pieces", "3"), ("--pieces", "1"), ("--git",)):
+            result = self.run_cli("tiny", "--review-only", "--author", "sol", *flags)
+            self.assertEqual(result.returncode, 2, flags)
+            self.assertIn(flags[0], result.stderr)
+            self.assertFalse(result.stdout)
+        with self.assertRaises(ValueError):
+            route("tiny", review_only=True, author="sol", pieces=2)
+
     def test_config_limits(self):
         for builders in (2, 8):
             config = {"max_parallel_builders": builders, "max_review_rounds": 5}
             with self.subTest(builders=builders):
                 for pieces in (3, 10):
                     r = route("repeat", git=True, pieces=pieces, mode="check", config=config)
-                    self.assertEqual(r["max_parallel_builders"], min(pieces, builders))
+                    self.assertEqual(r["max_parallel_builders"], min(pieces, builders, 4))
                     self.assertEqual(r["review"]["max_rounds"], 5)
                 self.assertEqual(route("repeat", pieces=10, config=config)["max_parallel_builders"], 1)
 

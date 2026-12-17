@@ -77,6 +77,17 @@ class Distribution(unittest.TestCase):
     def manifest(self):
         return json.loads((self.data / "install.json").read_bytes())
 
+    def test_check_install_reports_all_differences(self):
+        self.main("install")
+        self.command(sys.executable, "-B", "check_install.py")
+        rules = self.codex / "AGENTS.md"
+        rules.write_bytes(rules.read_bytes() * 2)
+        (self.data / "route.py").write_bytes(b"changed")
+        (self.data / "session.py").unlink()
+        self.command(sys.executable, "-B", "check_install.py", fails=True)
+        for name in ("AGENTS.md", "route.py", "session.py"):
+            self.assertIn(name, self.stderr)
+
     def test_existing_rules_and_idempotence(self):
         rules = self.codex / "AGENTS.md"
         rules.write_bytes("사용자 규칙\r\n".encode())
