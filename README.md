@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.4.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.5.0 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.4.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.5.0 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -56,7 +56,8 @@ Codex나 Claude 계정 폴더가 여러 개면 `--codex-home`, `--claude-home`�
   "max_parallel_builders": 4,
   "max_review_rounds": 3,
   "providers": ["codex", "claudeAgent", "antigravity"],
-  "models": {"sol": "gpt-6.2-sol"}
+  "models": {"sol": "gpt-6.2-sol"},
+  "auto_update_models": true
 }
 ```
 
@@ -65,7 +66,22 @@ Codex나 Claude 계정 폴더가 여러 개면 `--codex-home`, `--claude-home`�
 | `max_parallel_builders` | 동시에 구현하는 빌더 상한. 기존 설정 1~8을 읽으며 실제 상한은 4명이다. `--show-config`의 `effective_max_parallel_builders`로 확인한다. |
 | `max_review_rounds` | 독립 리뷰 최대 횟수. 1~5, 기본 3 |
 | `providers` | 사용할 제공사. 구독하지 않는 제공사를 빼면 그 모델은 추천하지 않는다 |
-| `models` | 역할(`sol`, `astra`, `sonnet`, `opus`, `fable`, `neon`)별 모델 ID 교체 |
+| `models` | 역할(`sol`, `astra`, `sonnet`, `opus`, `fable`, `neon`)별 모델 ID 고정. 적은 역할은 자동 선택에서 빠진다 |
+| `auto_update_models` | `--catalog`로 받은 목록에서 최신 정식 버전을 고를지 여부. 기본 `true`, `false`면 내장 ID와 `models`만 쓴다 |
+
+### 모델 버전 자동 선택
+
+새 모델이 나와도 스킬을 다시 배포할 필요가 없다. 리드가 T3 지원 목록에서 본 ID를 `--catalog`에 `제공사:모델ID`로 넘기면 역할마다 같은 계열의 가장 높은 정식 버전을 쓴다.
+
+```bash
+python3 ~/.local/share/t3-team/route.py feature --lead astra --catalog claudeAgent:claude-sonnet-5-5,claudeAgent:claude-sonnet-5-6
+```
+
+- `claude-opus-5-6-preview`, `gemini-4-neon-high`처럼 접미사나 날짜가 붙은 ID와 다른 제공사의 같은 이름은 고르지 않는다.
+- 목록을 기준으로 삼는다. 목록의 그 계열이 모두 내장 기본보다 낮은 버전이면 그중 가장 높은 것을 쓴다.
+- 목록에 그 계열이 없으면 내장 기본 ID를 그대로 둔다. 목록이 축약됐을 수 있으므로 사용 불가로 보지 않는다.
+- 내장 기본값과 다른 ID를 고르면 출력의 `model_updates`에 이전 ID와 새 ID가 나온다. `--show-config --catalog ...`는 역할별 출처(`pinned`, `catalog`, `bundled`)를 보여 준다.
+- 명령은 오프라인이다. 목록 조회, 새 모델의 추론 옵션 확인, 실제 실행 모델 대조는 리드가 한다. 리드 모델은 바꾸지 않는다.
 
 일반 작업에서 Codex나 Claude 한쪽만 켜면 다른 계열의 독립 리뷰를 할 수 없으므로 같은 계열의 다른 모델이 검토하고 결과 보고에 그 사실이 표시된다. 두 모델 ID를 같은 값으로 바꿔 두었다면 같은 모델이 검토한다. `antigravity`만 켜면 검토자가 없어 리뷰 추천이 실패한다. `python3 ~/.local/share/t3-team/route.py --show-config`로 적용된 값을 확인한다.
 
@@ -115,7 +131,7 @@ python3 ~/.local/share/t3-team/route.py dispute --author opus --reviewer astra -
 python3 ~/.local/share/t3-team/route.py verify --author opus --scope requirements --available-models neon
 ```
 
-`verify`는 요구사항, 설계, 문서에 대한 추가 자문이다. 두 명령 모두 상태를 저장하지 않는다. 리드는 [위임 절차](core/workflow.md)에 따라 같은 쟁점의 중재 요청은 한 번으로 제한하고, 이미 중재한 쟁점은 `dispute`에서만 `--mediated`를 지정한다. 두 명령 모두 Neon이 공동 작성이나 검토에 참여했다면 `--neon-involved`를 지정한다. 자문에는 Antigravity의 `gemini-4-neon`만 허용한다. 자문이 불가능하면 리드에게 돌리고, 중대·보안·데이터 쟁점이 해결될 때까지 완료를 보류한다. 자문은 독립 리뷰를 대체하지 않는다.
+`verify`는 요구사항, 설계, 문서에 대한 추가 자문이다. 두 명령 모두 상태를 저장하지 않는다. 리드는 [위임 절차](core/workflow.md)에 따라 같은 쟁점의 중재 요청은 한 번으로 제한하고, 이미 중재한 쟁점은 `dispute`에서만 `--mediated`를 지정한다. 두 명령 모두 Neon이 공동 작성이나 검토에 참여했다면 `--neon-involved`를 지정한다. 자문에는 Antigravity의 `gemini-4-neon` 또는 `--catalog`의 목록에서 고른 같은 계열 정식 버전만 허용한다. 개인 설정으로 고정한 다른 ID는 제외한다. 자문이 불가능하면 리드에게 돌리고, 중대·보안·데이터 쟁점이 해결될 때까지 완료를 보류한다. 자문은 독립 리뷰를 대체하지 않는다.
 
 ## 업데이트와 복구
 

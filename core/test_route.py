@@ -101,7 +101,7 @@ class Routing(unittest.TestCase):
     def test_review_independent_of_worker_effort(self):
         r = route("repeat", worker="sol", level="low", review=True)
         self.assertEqual(r["review"]["target"]["options"], {"effort": "medium"})
-        self.assertEqual(r["review"]["target"]["model"], "claude-sonnet-5-5")
+        self.assertEqual(r["review"]["target"]["model"], "claude-sonnet-5-6")
 
     def test_repeat_sonnet_with_codex_review(self):
         r = route("repeat", worker="sonnet", review=True, git=True)
@@ -167,10 +167,10 @@ class Routing(unittest.TestCase):
     def test_lead_family_sets_worker_order(self):
         for lead in ("astra", "sol", "fable", "opus", "sonnet", None):
             with self.subTest(lead=lead):
-                expected = "claude-sonnet-5-5" if lead in (None, "astra", "sol") else "gpt-6.2-sol"
+                expected = "claude-sonnet-5-6" if lead in (None, "astra", "sol") else "gpt-6.2-sol"
                 for kind in ("feature", "repeat", "tiny"):
                     self.assertEqual(route(kind, mode="team", lead=lead)["target"]["model"], expected)
-        self.assertEqual(route("feature")["target"]["model"], "claude-sonnet-5-5")
+        self.assertEqual(route("feature")["target"]["model"], "claude-sonnet-5-6")
 
     def test_astra_keeps_design_and_risk_decisions(self):
         for lead in (None, "astra", "sol"):
@@ -198,14 +198,14 @@ class Routing(unittest.TestCase):
                 self.assertEqual(output.returncode, 0, output.stderr)
                 self.assertEqual(json.loads(output.stdout)["target"]["model"], "gpt-6.3-astra")
         r = route("risk", lead="astra", worker="opus")
-        self.assertEqual(r["target"]["model"], "claude-opus-5-5")
+        self.assertEqual(r["target"]["model"], "claude-opus-5-6")
         self.assertEqual(r["review"]["author"], "opus")
 
     def test_codex_lead_respects_providers_and_explicit_worker(self):
         config = {"providers": ["codex", "claudeAgent"]}
         self.assertEqual(route("docs", lead="astra")["target"]["model"], "gemini-4-neon")
         self.assertEqual(route("docs", lead="astra", config=config)["target"]["model"],
-                         "claude-sonnet-5-5")
+                         "claude-sonnet-5-6")
         config = {"providers": ["codex"]}
         self.assertEqual(route("feature", lead="astra", config=config)["target"]["model"],
                          "gpt-6.2-sol")
@@ -243,7 +243,7 @@ class Routing(unittest.TestCase):
     def test_lead_cli(self):
         output = self.run_cli("feature", "--lead", "astra")
         self.assertEqual(output.returncode, 0, output.stderr)
-        self.assertEqual(json.loads(output.stdout)["target"]["model"], "claude-sonnet-5-5")
+        self.assertEqual(json.loads(output.stdout)["target"]["model"], "claude-sonnet-5-6")
 
     def run_cli(self, *args, config_text=None):
         with TemporaryDirectory() as home:
@@ -303,7 +303,7 @@ class Routing(unittest.TestCase):
             with self.subTest(kind=kind):
                 r = route(kind, mode="check", config=config)
                 self.assertEqual(r["target"], route(kind, worker=worker)["target"])
-                self.assertEqual(r["review"]["target"]["model"], f"claude-{reviewer}-5-5")
+                self.assertEqual(r["review"]["target"]["model"], f"claude-{reviewer}-5-6")
                 self.assertIs(r["review"]["same_family"], True)
         with self.assertRaisesRegex(ValueError, "sol.*disabled.*codex"):
             route("feature", worker="sol", config=config)
@@ -339,8 +339,8 @@ class Routing(unittest.TestCase):
             route("docs", mode="check", config=config)
 
     def test_neon_author_is_reviewed_by_either_other_family(self):
-        for providers, kind, slug in ((["antigravity", "claudeAgent"], "docs", "claude-sonnet-5-5"),
-                                      (["claudeAgent"], "docs", "claude-sonnet-5-5"),
+        for providers, kind, slug in ((["antigravity", "claudeAgent"], "docs", "claude-sonnet-5-6"),
+                                      (["claudeAgent"], "docs", "claude-sonnet-5-6"),
                                       (["claudeAgent"], "risk", "claude-fable-5-2"),
                                       (["codex", "claudeAgent"], "docs", "gpt-6.2-sol")):
             with self.subTest(providers=providers, kind=kind):
@@ -427,7 +427,7 @@ class Routing(unittest.TestCase):
         self.assertTrue(config["exists"])
         self.assertEqual(config["providers"], ["codex"])
         self.assertEqual(config["models"]["sol"],
-                         {"providerInstanceId": "codex", "model": "custom", "enabled": True})
+                         {"providerInstanceId": "codex", "model": "custom", "source": "pinned", "enabled": True})
         self.assertFalse(config["models"]["sonnet"]["enabled"])
 
     def roles(self, result):
@@ -435,7 +435,7 @@ class Routing(unittest.TestCase):
         return tuple(part and part["target"]["model"] for part in (result, result.get("review")))
 
     def test_build(self):
-        astra, opus, fable = "gpt-6.3-astra", "claude-opus-5-5", "claude-fable-5-2"
+        astra, opus, fable = "gpt-6.3-astra", "claude-opus-5-6", "claude-fable-5-2"
         for lead, available, expected in (
             (None, None, (opus, astra)), ("astra", None, (opus, astra)), ("sol", None, (opus, astra)),
             ("fable", None, (astra, opus)), ("opus", None, (astra, opus)), ("sonnet", None, (astra, opus)),
@@ -459,14 +459,14 @@ class Routing(unittest.TestCase):
 
     def test_available_models_limit_every_recommendation(self):
         for kind, args, available, expected in (
-            ("feature", {"mode": "check"}, ["astra", "opus", "sol"], ("gpt-6.2-sol", "claude-opus-5-5")),
+            ("feature", {"mode": "check"}, ["astra", "opus", "sol"], ("gpt-6.2-sol", "claude-opus-5-6")),
             ("feature", {"worker": "sonnet", "review": True}, ["sonnet", "astra"],
-             ("claude-sonnet-5-5", "gpt-6.3-astra")),
-            ("feature", {"mode": "check"}, ["astra", "opus"], ("claude-opus-5-5", "gpt-6.3-astra")),
+             ("claude-sonnet-5-6", "gpt-6.3-astra")),
+            ("feature", {"mode": "check"}, ["astra", "opus"], ("claude-opus-5-6", "gpt-6.3-astra")),
             ("feature", {"lead": "fable"}, ["astra", "opus"], ("gpt-6.3-astra", None)),
-            ("docs", {}, ["sonnet", "sol"], ("claude-sonnet-5-5", None)),
-            ("complex", {}, ["opus", "astra"], ("gpt-6.3-astra", "claude-opus-5-5")),
-            ("risk", {"lead": "fable"}, ["opus", "astra"], ("gpt-6.3-astra", "claude-opus-5-5")),
+            ("docs", {}, ["sonnet", "sol"], ("claude-sonnet-5-6", None)),
+            ("complex", {}, ["opus", "astra"], ("gpt-6.3-astra", "claude-opus-5-6")),
+            ("risk", {"lead": "fable"}, ["opus", "astra"], ("gpt-6.3-astra", "claude-opus-5-6")),
         ):
             with self.subTest(kind=kind, available=available):
                 r = route(kind, available_models=available, **args)
@@ -499,7 +499,7 @@ class Routing(unittest.TestCase):
 
     def test_named_reviewer_constrains_automatic_worker(self):
         self.assertEqual(self.roles(route("build", reviewer="opus")),
-                         ("gpt-6.3-astra", "claude-opus-5-5"))
+                         ("gpt-6.3-astra", "claude-opus-5-6"))
 
     def test_risk_does_not_silently_downgrade_review(self):
         for author, available in (("astra", ["astra", "sonnet"]), ("opus", ["sol"])):
@@ -529,7 +529,7 @@ class Routing(unittest.TestCase):
             route("tiny", lead="astra", reviewer="opus", available_models=["opus"])
         r = route("tiny", lead="astra", reviewer="opus", available_models=["opus", "sol"])
         self.assertEqual(r["review"]["author"], "sol")
-        self.assertEqual(self.roles(r), ("gpt-6.2-sol", "claude-opus-5-5"))
+        self.assertEqual(self.roles(r), ("gpt-6.2-sol", "claude-opus-5-6"))
 
     def test_explicit_reviewer(self):
         r = route("build", worker="astra", reviewer="fable")
@@ -539,7 +539,7 @@ class Routing(unittest.TestCase):
                          {"providerInstanceId": "codex", "model": "gpt-6.3-astra",
                           "options": {"reasoningEffort": "low"}})
         r = route("risk", review_only=True, author="astra", reviewer="opus")
-        self.assertEqual(r["review"]["target"]["model"], "claude-opus-5-5")
+        self.assertEqual(r["review"]["target"]["model"], "claude-opus-5-6")
         self.assertNotIn("blocked", r["review"])
         r = route("tiny", lead="astra", reviewer="opus")
         self.assertEqual(r["action"], "implement")
@@ -561,10 +561,10 @@ class Routing(unittest.TestCase):
     def test_available_models_and_reviewer_cli(self):
         output = self.run_cli("build", "--git", "--lead", "fable", "--available-models", "astra,opus,sol")
         self.assertEqual(output.returncode, 0, output.stderr)
-        self.assertEqual(self.roles(json.loads(output.stdout)), ("gpt-6.3-astra", "claude-opus-5-5"))
+        self.assertEqual(self.roles(json.loads(output.stdout)), ("gpt-6.3-astra", "claude-opus-5-6"))
         output = self.run_cli("risk", "--review-only", "--author", "astra", "--reviewer", "opus")
         self.assertEqual(output.returncode, 0, output.stderr)
-        self.assertEqual(json.loads(output.stdout)["review"]["target"]["model"], "claude-opus-5-5")
+        self.assertEqual(json.loads(output.stdout)["review"]["target"]["model"], "claude-opus-5-6")
         output = self.run_cli("--show-config", "--providers", "codex", "--available-models", "astra,opus")
         self.assertEqual(output.returncode, 0, output.stderr)
         models = json.loads(output.stdout)["models"]

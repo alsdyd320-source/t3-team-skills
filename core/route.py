@@ -1,14 +1,15 @@
 """Recommend T3 delegate targets. No network, file changes or quota usage."""
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 MODELS = {
     "sol": ("codex", "gpt-6.2-sol"),
     "astra": ("codex", "gpt-6.3-astra"),
-    "sonnet": ("claudeAgent", "claude-sonnet-5-5"),
-    "opus": ("claudeAgent", "claude-opus-5-5"),
+    "sonnet": ("claudeAgent", "claude-sonnet-5-6"),
+    "opus": ("claudeAgent", "claude-opus-5-6"),
     "fable": ("claudeAgent", "claude-fable-5-2"),
     "neon": ("antigravity", "gemini-4-neon"),
 }
@@ -20,6 +21,7 @@ DEFAULT_CONFIG = {
     "max_review_rounds": 3,
     "providers": list(dict.fromkeys(provider for provider, _ in MODELS.values())),
     "models": {},
+    "auto_update_models": True,
 }
 
 
@@ -29,6 +31,8 @@ def validate_config(config):
     for key in config.keys() - DEFAULT_CONFIG.keys():
         raise ValueError(f"Unknown config key: {key!r}.")
     config = DEFAULT_CONFIG | config
+    if type(config["auto_update_models"]) is not bool:
+        raise ValueError("auto_update_models must be true or false.")
     for key, maximum in (("max_parallel_builders", 8), ("max_review_rounds", 5)):
         if type(config[key]) is not int or not 1 <= config[key] <= maximum:
             raise ValueError(f"{key} must be an integer from 1 to {maximum}.")
@@ -49,6 +53,42 @@ def validate_config(config):
         if not isinstance(slug, str) or slug.split() != [slug]:
             raise ValueError(f"models.{role} must be a model ID string without spaces.")
     return config
+
+
+def resolve_models(config, catalog=None):
+    """Return the effective IDs, catalog-driven changes, and source for each role."""
+    pins = config["models"]
+    models = {role: pins.get(role, slug) for role, (_, slug) in MODELS.items()}
+    sources = {role: "pinned" if role in pins else "bundled" for role in MODELS}
+    updates = {}
+    if catalog is None or not config["auto_update_models"]:
+        return models, updates, sources
+
+    entries = []
+    for entry in catalog:
+        if not isinstance(entry, str) or not re.fullmatch(r"[^:\s]+:\S+", entry):
+            raise ValueError(f"Catalog entry must be provider:modelId without whitespace: {entry!r}.")
+        entries.append(entry.split(":", 1))  # model IDs may contain colons
+
+    version = r"[0-9]{1,3}(?:[.-][0-9]{1,3})*"
+    for role, (provider, bundled) in MODELS.items():
+        if role in pins:
+            continue
+        start, end = re.search(version, bundled).span()
+        family = re.compile(re.escape(bundled[:start]) + f"({version})" + re.escape(bundled[end:]))
+        candidates = []
+        for entry_provider, slug in entries:
+            if entry_provider == provider and (match := family.fullmatch(slug)):
+                number = tuple(int(part) for part in re.split(r"[.-]", match[1]))
+                candidates.append((number, slug))
+        if candidates:
+            # equal versions: keep the bundled spelling, otherwise the first listed
+            _, slug = max(candidates, key=lambda candidate: (candidate[0], candidate[1] == bundled))
+            models[role] = slug
+            sources[role] = "catalog"
+            if slug != bundled:
+                updates[role] = {"from": bundled, "to": slug}
+    return models, updates, sources
 
 
 def load_config(path):
@@ -127,10 +167,12 @@ def target(model, level, models):
 
 def route(kind, *, worker=None, author=None, lead=None, review=False, git=False, level=None,
           review_level=None, mode="auto", pieces=None, config=None, review_only=False,
-          available_models=None, reviewer=None):
+          available_models=None, reviewer=None, catalog=None):
     """pieces counts independently writable units, not the number of changed files."""
     config = validate_config({} if config is None else config)
-    providers, models = config["providers"], config["models"]
+    providers = config["providers"]
+    models, updates, _ = resolve_models(config, catalog)
+    metadata = {"model_updates": updates} if updates else {}
     enabled = enabled_roles(config, available_models)
     if review_only and (git or pieces is not None):
         raise ValueError("--review-only cannot be combined with --git or --pieces.")
@@ -143,13 +185,15 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
             raise ValueError("--review-only requires --author.")
         if worker or level or mode != "auto":
             raise ValueError("--review-only cannot be combined with --worker, --level or --mode team/check.")
-        return {"action": "review", "review": review_for(kind, author, review_level, config, enabled, reviewer)}
+        return {"action": "review",
+                "review": review_for(kind, author, review_level, config, enabled, reviewer, models=models),
+                **metadata}
     review = review or review_level is not None or reviewer is not None
     if mode == "team" and review:
         raise ValueError("Use --mode check to request an independent review.")
     if kind == "tiny" and not worker and mode == "auto":
         if not review:
-            return {"action": "direct"}
+            return {"action": "direct", **metadata}
         if not (author or lead):
             raise ValueError("리뷰 대상의 구현 모델을 --author 또는 --worker로 지정하세요.")
     serious = kind in ("risk", "complex")
@@ -189,12 +233,14 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
               "builder_isolation": "worktree" if git else "shared"}
     result["max_parallel_builders"] = min(pieces, config["max_parallel_builders"], BUILDER_LIMIT) if git else 1
     if mode == "check" or (mode == "auto" and (review or serious or kind == "build")):
-        result["review"] = review_for(kind, author or worker, review_level, config, enabled, reviewer)
-    return result
+        result["review"] = review_for(kind, author or worker, review_level, config, enabled, reviewer, models=models)
+    return result | metadata
 
 
-def review_for(kind, author, review_level, config, enabled, reviewer=None):
-    providers, models = config["providers"], config["models"]
+def review_for(kind, author, review_level, config, enabled, reviewer=None, *, models=None):
+    providers = config["providers"]
+    if models is None:
+        models = config["models"]
     serious = kind in ("risk", "complex", "build")
     family = MODELS[author][0]
     same_family = False
@@ -262,6 +308,7 @@ def advisory_cli(command, argv):
     parser.add_argument("--author", required=True, choices=MODELS)
     parser.add_argument("--reviewer", required=command == "dispute", choices=MODELS)
     parser.add_argument("--available-models", help="confirmed model roles, comma-separated")
+    parser.add_argument("--catalog", help="comma-separated provider:modelId entries")
     parser.add_argument("--neon-involved", action="store_true",
                         help="exclude Neon if involved in earlier work on this issue")
     if command == "dispute":
@@ -276,6 +323,7 @@ def advisory_cli(command, argv):
     a = parser.parse_args(argv)
     try:
         config, _ = load_config(Path.home() / ".config/t3-team/config.json")
+        models, updates, _ = resolve_models(config, a.catalog.split(",") if a.catalog is not None else None)
         enabled = enabled_roles(config, a.available_models.split(",") if a.available_models is not None else None)
         if command == "dispute":
             plan = dispute_plan(a.issue, a.response, a.evidence, severity=a.severity,
@@ -297,8 +345,10 @@ def advisory_cli(command, argv):
         if unavailable:
             plan.update(action="lead", advisory_unavailable=unavailable)
         else:
-            plan.update(target=target("neon", None, config["models"]), role="research",
+            plan.update(target=target("neon", None, models), role="research",
                         isolation="shared", read_only=True, advisory_only=True)
+    if updates:
+        plan["model_updates"] = updates
     return plan
 
 
@@ -325,6 +375,7 @@ if __name__ == "__main__":
     parser.add_argument("--providers", help="comma-separated provider IDs for this invocation")
     parser.add_argument("--available-models",
                         help="comma-separated model roles usable in this invocation, e.g. astra,opus,sol")
+    parser.add_argument("--catalog", help="comma-separated provider:modelId entries")
     parser.add_argument("--explain", action="store_true", help="include model and effort selection details")
     parser.add_argument("--show-config", action="store_true", help="print the effective configuration")
     args = vars(parser.parse_args())
@@ -333,6 +384,8 @@ if __name__ == "__main__":
     providers = args.pop("providers")
     if args["available_models"] is not None:
         args["available_models"] = args["available_models"].split(",")
+    if args["catalog"] is not None:
+        args["catalog"] = args["catalog"].split(",")
     if not show_config and args["kind"] is None:
         parser.error("the following arguments are required: kind")
     try:
@@ -342,13 +395,15 @@ if __name__ == "__main__":
             config = validate_config(config | {"providers": providers.split(",")})
         if show_config:
             enabled = enabled_roles(config, args["available_models"])
+            models, _, sources = resolve_models(config, args["catalog"])
             result = {"path": str(path), "exists": exists, **config}
             result["effective_max_parallel_builders"] = min(config["max_parallel_builders"], BUILDER_LIMIT)
             result["models"] = {
                 role: {"providerInstanceId": provider,
-                       "model": config["models"].get(role, slug),
+                       "model": models[role],
+                       "source": sources[role],
                        "enabled": role in enabled}
-                for role, (provider, slug) in MODELS.items()
+                for role, (provider, _) in MODELS.items()
             }
         else:
             result = route(**args, config=config)
