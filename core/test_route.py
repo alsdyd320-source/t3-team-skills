@@ -9,6 +9,17 @@ from route import route, validate_config
 
 
 class Routing(unittest.TestCase):
+    def test_opus_lead_keeps_its_own_decisions(self):
+        for kind in ("complex", "risk"):
+            for lead, available, model in (("opus", None, "claude-opus-5-6"),
+                                           ("opus", ["fable", "astra"], "claude-fable-5-2"),
+                                           ("sonnet", None, "claude-fable-5-2"),
+                                           ("fable", None, "claude-fable-5-2")):
+                with self.subTest(kind=kind, lead=lead, available=available):
+                    r = route(kind, lead=lead, available_models=available)
+                    self.assertEqual(r["target"]["model"], model)
+                    self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
+
     def test_explicit_modes(self):
         for kind in ("tiny", "repeat", "feature", "build", "complex", "risk", "docs"):
             with self.subTest(kind=kind):

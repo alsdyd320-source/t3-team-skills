@@ -167,12 +167,18 @@ def target(model, level, models):
 
 def route(kind, *, worker=None, author=None, lead=None, review=False, git=False, level=None,
           review_level=None, mode="auto", pieces=None, config=None, review_only=False,
-          available_models=None, reviewer=None, catalog=None):
+          available_models=None, reviewer=None, catalog=None, save=None):
     """pieces counts independently writable units, not the number of changed files."""
     config = validate_config({} if config is None else config)
     providers = config["providers"]
     models, updates, _ = resolve_models(config, catalog)
     metadata = {"model_updates": updates} if updates else {}
+    if save not in (None, "gpt", "claude"):
+        raise ValueError(f"save must be gpt or claude: {save!r}.")
+    saved = {"gpt": "codex", "claude": "claudeAgent"}.get(save)
+    if saved:
+        metadata["saving"] = {"provider": saved,
+                              "lead_uses_saved_provider": MODELS.get(lead or "astra", (None,))[0] == saved}
     enabled = enabled_roles(config, available_models)
     if review_only and (git or pieces is not None):
         raise ValueError("--review-only cannot be combined with --git or --pieces.")
@@ -186,7 +192,7 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
         if worker or level or mode != "auto":
             raise ValueError("--review-only cannot be combined with --worker, --level or --mode team/check.")
         return {"action": "review",
-                "review": review_for(kind, author, review_level, config, enabled, reviewer, models=models),
+                "review": review_for(kind, author, review_level, config, enabled, reviewer, models=models, saved=saved),
                 **metadata}
     review = review or review_level is not None or reviewer is not None
     if mode == "team" and review:
@@ -201,7 +207,8 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
         # Prefer the lead's family for decisions and the other family for implementation.
         codex_lead = lead in (None, "astra", "sol")
         if serious:
-            candidates = ("astra", "fable", "opus") if codex_lead else ("fable", "astra", "opus")
+            candidates = (("astra", "fable", "opus") if codex_lead else
+                          ("opus", "fable", "astra") if lead == "opus" else ("fable", "astra", "opus"))
         elif kind == "build":
             candidates = ("opus", "astra", "fable") if codex_lead else ("astra", "opus", "fable")
         else:
@@ -210,6 +217,8 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
                           else ("sol", "sonnet", "astra", "opus", "fable"))
             if kind == "docs":
                 candidates = ("neon", *candidates)
+        if not serious:  # stable sort: the saved family moves last, the rest keeps its order
+            candidates = sorted(candidates, key=lambda role: MODELS[role][0] == saved)
         if kind == "tiny" and mode == "auto" and lead and lead != "neon" and not author:
             candidates = (lead, *candidates)
         if reviewer and not serious and not author:
@@ -233,11 +242,11 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
               "builder_isolation": "worktree" if git else "shared"}
     result["max_parallel_builders"] = min(pieces, config["max_parallel_builders"], BUILDER_LIMIT) if git else 1
     if mode == "check" or (mode == "auto" and (review or serious or kind == "build")):
-        result["review"] = review_for(kind, author or worker, review_level, config, enabled, reviewer, models=models)
+        result["review"] = review_for(kind, author or worker, review_level, config, enabled, reviewer, models=models, saved=saved)
     return result | metadata
 
 
-def review_for(kind, author, review_level, config, enabled, reviewer=None, *, models=None):
+def review_for(kind, author, review_level, config, enabled, reviewer=None, *, models=None, saved=None):
     providers = config["providers"]
     if models is None:
         models = config["models"]
@@ -257,7 +266,9 @@ def review_for(kind, author, review_level, config, enabled, reviewer=None, *, mo
                                  ("fable", "opus", "sonnet") if serious else ("sonnet", "opus", "fable")}
         # Automatic high-risk cross-review stays with senior candidates.
         fallback = orders.pop(family, ())  # Neon has none: both remaining families are cross-family
-        reviewer = next((role for order in orders.values() for role in order
+        # Only Neon's work leaves two families here; then the saved one goes last.
+        reviewer = next((role for provider in sorted(orders, key=lambda provider: provider == saved)
+                         for role in orders[provider]
                          if role in enabled and (kind != "risk" or role not in ("sol", "sonnet"))), None)
         same_family = reviewer is None
     if same_family:
@@ -371,6 +382,7 @@ if __name__ == "__main__":
     parser.add_argument("--reviewer", choices=MODELS,
                         help="request review by this model; must be from another family than the author")
     parser.add_argument("--review-only", action="store_true", help="review existing changes by --author; no implementation")
+    parser.add_argument("--save", choices=("gpt", "claude"), help="prefer builders outside this family; reviews stay cross-family")
     parser.add_argument("--git", action="store_true", help="builder has an isolated Git checkout")
     parser.add_argument("--providers", help="comma-separated provider IDs for this invocation")
     parser.add_argument("--available-models",

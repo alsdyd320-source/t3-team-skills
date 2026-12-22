@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.5.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.6.0 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.5.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.6.0 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -105,7 +105,29 @@ python3 ~/.local/share/t3-team/route.py feature --lead astra --catalog claudeAge
 | 리드 계열 | 반복 작업과 일반 구현 | 여러 모듈 설계와 고위험 판단 | 리드가 작성한 고위험 변경의 독립 검토 |
 | --- | --- | --- | --- |
 | Codex (Astra, Sol) | Sonnet | Astra | Fable 또는 Opus |
-| Claude (Fable, Opus, Sonnet) | Sol | Fable | Astra |
+| Claude (Fable, Opus, Sonnet) | Sol | Fable (리드가 Opus면 Opus) | Astra |
+
+### 한쪽 사용량 아끼기
+
+GPT나 Claude 중 한쪽 한도가 부족하면 요청에 "GPT 아껴줘"나 "Claude 아껴줘"를 덧붙인다. 리드는 추천 명령에 `--save gpt` 또는 `--save claude`를 붙인다.
+
+```bash
+python3 ~/.local/share/t3-team/route.py feature --mode check --lead opus --save gpt
+```
+
+| | `--save gpt` | `--save claude` |
+| --- | --- | --- |
+| 반복·일반 구현 | Sonnet | Sol |
+| 복잡한 구현(`build`) | Opus | Astra |
+| 일반 구현의 리뷰 | Sol medium | Sonnet medium |
+| 복잡한 구현의 리뷰 | Astra high | Opus high |
+
+- 독립 리뷰는 생략하거나 수준을 낮추지 않는다. 설계·고위험 판단, 직접 지정한 작업자와 검토자도 바꾸지 않는다.
+- 리드가 직접 처리하는 작은 작업(`tiny`)은 아끼려는 쪽 리드라도 그대로 리드가 맡는다.
+- Neon이 쓴 문서는 어느 쪽이 검토해도 교차 리뷰이므로 여유 있는 쪽을 먼저 고른다.
+- 다른 계열을 쓸 수 없으면 아끼려던 계열을 그대로 추천한다. 금지가 아니라 우선순위다.
+- 긴 대화에서는 리드가 토큰을 가장 많이 쓴다. 출력의 `saving.lead_uses_saved_provider`가 `true`이면 여유 있는 쪽 모델로 새 대화를 여는 편이 효과가 크다.
+- 한도는 자주 바뀌므로 설정에 저장하지 않는다. 명령은 잔여 한도를 조회하지 않는다.
 
 기존 변경의 검토자만 추천받으려면 `python3 ~/.local/share/t3-team/route.py tiny --review-only --author sol`을 쓴다. 실제 작성자는 필수이며 빌더용 `--git`, `--pieces`, `--worker`, `--level`은 함께 쓸 수 없다. 고위험 작업의 교차 검토가 불가능하면 `review.blocked`가 참이다. 이때 리드는 완료를 보류한다. 후보가 전혀 없으면 검토 대상 모델도 출력되지 않는다.
 
