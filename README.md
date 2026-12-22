@@ -1,6 +1,6 @@
 # T3 Team Skills
 
-T3 Code에서 **작업 위임**과 **작업 위임 + 독립 리뷰**를 선택한다. 이 저장소는 호스트 컴퓨터에 설치하는 두 스킬과 세션 관리 도구를 담고 있다. 같은 T3 서버에 다른 기기로 접속할 때는 서버에 한 번만 설치한다.
+T3 Code에서 **작업 위임**과 **작업 위임 + 독립 리뷰**를 선택하고, 필요하면 **시각 비평**을 따로 추가한다. 이 저장소는 호스트 컴퓨터에 설치하는 세 스킬과 세션 관리 도구를 담고 있다. 같은 T3 서버에 다른 기기로 접속할 때는 서버에 한 번만 설치한다.
 
 ## 다른 PC에 설치
 
@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.6.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.7.0 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.6.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.7.0 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -30,8 +30,8 @@ py -3 install.py doctor
 
 - 기본은 Codex와 Claude 둘 다다. 하나만 사용한다면 **첫 설치**에 `--provider codex` 또는 `--provider claude`를 붙인다.
 - Codex는 `CODEX_HOME` 또는 `~/.codex`, Claude는 `CLAUDE_CONFIG_DIR` 또는 `~/.claude` 아래에 설치한다. T3 Providers에 별도 홈을 지정했다면 첫 설치 전에 해당 환경 변수를 설정한다. 이후에는 로컬 설치 기록의 경로를 재사용한다. 환경 변수가 설치 대상이나 기록에 없는 폴더를 가리키면 install과 doctor가 멈추고 추가하는 방법을 알려 준다. 여러 계정에 설치하는 방법은 아래 **여러 계정**을 본다.
-- 각 홈의 skills 폴더에 두 스킬을 복사하고 AGENTS.md 또는 CLAUDE.md에서 표시된 관리 영역만 갱신한다. 기존 개인 지침은 보존한다. 수정된 스킬 파일과 충돌하면 설치를 멈춘다. 원래의 동일한 수동 설치본은 첫 설치 때 관리 대상으로 등록된다. 지침 파일에 표시 없이 들어 있던 동일한 팀 지침 사본은 관리 영역으로 합친다. 지침의 한 줄 이상이 그대로 남은 수동 사본이나 여러 개의 사본이 있으면 아무것도 바꾸지 않고 설치를 멈추므로 해당 구역을 직접 지운 뒤 다시 실행한다. 모든 줄을 고쳐 쓴 사본은 감지하지 못한다. 스킬 파일은 `~/.local/share/t3-team`과 각 홈의 skills 폴더 안에서만 쓰고 지운다. skills 폴더에서는 설치 기록에 있더라도 SKILL.md와 openai.yaml이 아닌 파일은 지우지 않고 멈춘다. 내용이 현재 버전의 스킬 파일과 완전히 같은 파일은 설치 기록과 달라도 설치본으로 본다. 다른 계정이 남는 부분 제거에서는 제거할 계정의 파일이 기록된 해시와 같을 때만 지운다. 설치 후 계정 폴더를 옮기거나 링크로 바꿔 기록된 두 계정이 같은 폴더가 되면, 그 폴더의 지침 파일은 관리 영역만 빼고 빈 파일이나 줄바꿈은 남긴다. 개별 스킬 폴더가 그 밖을 가리키는 심볼릭 링크이면 멈춘다. 제거하면 지침 파일은 설치 전 상태(없음, 빈 파일, 끝 줄바꿈 유무)로 돌아간다. v1.0.1 이하로 설치했거나 설치 후 v1.0.1 이하로 복귀한 적이 있는 파일은 줄바꿈 하나나 빈 파일이 남을 수 있다. 설치기가 만들었다는 기록이 없는 지침 파일은 비어도 지우지 않는다.
-- 실행 파일과 설치 기록은 `~/.local/share/t3-team`, 대화별 모드 값은 `~/.local/state/t3-team`에 저장한다. 로그인 정보, 프로젝트 코드, 대화 기록을 동기화하지 않는다. 별도 저장소의 TEAM.md, 검증 액션, T3 제공사 설정은 변경하지 않는다.
+- 각 홈의 skills 폴더에 세 스킬을 복사하고 AGENTS.md 또는 CLAUDE.md에서 표시된 관리 영역만 갱신한다. 기존 개인 지침은 보존한다. 수정된 스킬 파일과 충돌하면 설치를 멈춘다. 원래의 동일한 수동 설치본은 첫 설치 때 관리 대상으로 등록된다. 지침 파일에 표시 없이 들어 있던 동일한 팀 지침 사본은 관리 영역으로 합친다. 지침의 한 줄 이상이 그대로 남은 수동 사본이나 여러 개의 사본이 있으면 아무것도 바꾸지 않고 설치를 멈추므로 해당 구역을 직접 지운 뒤 다시 실행한다. 모든 줄을 고쳐 쓴 사본은 감지하지 못한다. 스킬 파일은 `~/.local/share/t3-team`과 각 홈의 skills 폴더 안에서만 쓰고 지운다. skills 폴더에서는 설치 기록에 있더라도 SKILL.md와 openai.yaml이 아닌 파일은 지우지 않고 멈춘다. 내용이 현재 버전의 스킬 파일과 완전히 같은 파일은 설치 기록과 달라도 설치본으로 본다. 다른 계정이 남는 부분 제거에서는 제거할 계정의 파일이 기록된 해시와 같을 때만 지운다. 설치 후 계정 폴더를 옮기거나 링크로 바꿔 기록된 두 계정이 같은 폴더가 되면, 그 폴더의 지침 파일은 관리 영역만 빼고 빈 파일이나 줄바꿈은 남긴다. 개별 스킬 폴더가 그 밖을 가리키는 심볼릭 링크이면 멈춘다. 제거하면 지침 파일은 설치 전 상태(없음, 빈 파일, 끝 줄바꿈 유무)로 돌아간다. v1.0.1 이하로 설치했거나 설치 후 v1.0.1 이하로 복귀한 적이 있는 파일은 줄바꿈 하나나 빈 파일이 남을 수 있다. 설치기가 만들었다는 기록이 없는 지침 파일은 비어도 지우지 않는다.
+- 실행 파일과 설치 기록은 `~/.local/share/t3-team`, 대화별 모드 값은 `~/.local/state/t3-team`, 시각 비평의 켜짐 상태는 `~/.local/state/t3-team-visual`에 저장한다. 로그인 정보, 프로젝트 코드, 대화 기록을 동기화하지 않는다. 별도 저장소의 TEAM.md, 검증 액션, T3 제공사 설정은 변경하지 않는다.
 - PowerShell 설치에서는 Python 명령을 해당 환경에 맞춰 기록한다. Python 3 표준 라이브러리만 사용하며 실행 중인 서비스를 재시작하지 않는다.
 
 ### 여러 계정
@@ -97,6 +97,8 @@ python3 ~/.local/share/t3-team/route.py feature --lead astra --catalog claudeAge
 | `$t3-team-check on` | 현재 대화에서 위임과 독립 리뷰 유지 |
 | `$t3-team status` | 현재 대화의 저장 상태 확인 |
 | `$t3-team off` | 현재 대화의 유지 모드 해제 |
+| `$t3-team-visual 카드 화면을 다듬어 줘` | 이번 작업에 시각 비평 추가 |
+| `$t3-team-visual on` · `off` · `status` | 현재 대화의 시각 비평만 켜기, 끄기, 확인 |
 
 일회성 요청은 기존 유지 모드를 바꾸지 않는다. 스킬은 T3의 대화 ID를 이용하고 지침에 따라 모델이 위임한다. 모델 변경이나 대화 압축 후에는 status로 확인한다. 독립된 Git 작업의 빌더 상한은 기본 4명이고, 공유 작업 폴더는 한 번에 한 명만 수정한다. 지원되지 않는 모델은 자동 대체하지 않는다. Grok Bot은 사용하지 않는다.
 
@@ -106,6 +108,15 @@ python3 ~/.local/share/t3-team/route.py feature --lead astra --catalog claudeAge
 | --- | --- | --- | --- |
 | Codex (Astra, Sol) | Sonnet | Astra | Fable 또는 Opus |
 | Claude (Fable, Opus, Sonnet) | Sol | Fable (리드가 Opus면 Opus) | Astra |
+
+### 시각 비평
+
+`$t3-team-visual`은 3D, 이미지, UI처럼 눈으로 평가하는 결과물에만 쓰는 추가 단계다. 기본은 꺼져 있고 `t3-team`, `t3-team-check`와 서로 켜거나 끄지 않는다. 독립 리뷰는 결함과 회귀를 찾고, 시각 비평은 보기에 자연스러운지를 묻는다. 서로 대신하지 않는다.
+
+- 구현 → 비평 → 수정 → 같은 구도로 재비평 → 검사 순서다. check 모드가 함께 켜져 있으면 마지막에 독립 리뷰를 한다. 비평은 작업당 기본 두 번까지다.
+- 비평자는 Neon(Antigravity의 `gemini-4-neon`)이다. 작업에 필요한 이미지를 이 제공사로 보낸다. 리드의 결론과 측정 수치는 보내지 않고, 합격 기준이 맞는지도 함께 묻는다.
+- Neon을 쓸 수 없으면 다른 모델로 바꾸지 않는다. 직접 물어볼 수 있게 요청문과 이미지 경로를 준다.
+- 비평은 자문이다. 원인은 리드가 따로 확인하고, 사용자가 정한 기준과 충돌하면 사용자에게 묻는다. 절차는 [core/visual.md](core/visual.md)에 있다.
 
 ### 한쪽 사용량 아끼기
 
@@ -173,7 +184,7 @@ python3 ~/.local/share/t3-team/route.py verify --author opus --scope requirement
 
 `python3 -B check_install.py`로 설치본의 파일 누락, 내용 차이, 중복 지침을 한 번에 확인한다.
 
-설치용 복제본과 별도로 개발용 main 브랜치에서 코드를 수정한다. `skills/`는 스킬 정의, `core/`는 세션 상태와 모델 배정, 공통 지침 및 기능 테스트의 원본이다. 다른 프로젝트로 복사한 파일은 별도로 관리한다.
+설치용 복제본과 별도로 개발용 main 브랜치에서 코드를 수정한다. `skills/`는 스킬 정의, `core/`는 세션 상태와 모델 배정, 시각 비평, 공통 지침 및 기능 테스트의 원본이다. 다른 프로젝트로 복사한 파일은 별도로 관리한다.
 
 ```bash
 python3 -B -m unittest discover -s core

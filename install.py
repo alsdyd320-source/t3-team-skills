@@ -1,4 +1,4 @@
-"""Install the two T3 team skills for the local user. Python 3.10+, stdlib only."""
+"""Install the T3 team skills for the local user. Python 3.10+, stdlib only."""
 import argparse
 import hashlib
 import json
@@ -17,7 +17,7 @@ DATA = HOME / ".local/share/t3-team"
 MANIFEST = DATA / "install.json"
 START = b"<!-- t3-team-skills begin -->"
 END = b"<!-- t3-team-skills end -->"
-SKILLS = ("t3-team", "t3-team-check")
+SKILLS = ("t3-team", "t3-team-check", "t3-team-visual")
 ENV = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
 
 
@@ -47,7 +47,7 @@ def pack(found):
 
 
 def files(homes):
-    for name in ("session.py", "route.py", "workflow.md"):
+    for name in ("session.py", "route.py", "workflow.md", "visual.py", "visual.md"):
         yield DATA / name, source("core/" + name), False
     for provider, base in places(homes):
         for skill in SKILLS:

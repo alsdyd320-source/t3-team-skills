@@ -95,6 +95,8 @@ class Distribution(unittest.TestCase):
         first = rules.read_bytes()
         self.assertTrue(first.startswith("사용자 규칙\r\n".encode()))
         self.assertTrue((self.claude / "skills/t3-team-check/SKILL.md").is_file())
+        self.assertTrue((self.claude / "skills/t3-team-visual/SKILL.md").is_file())
+        self.assertTrue((self.data / "visual.md").is_file())
         self.command(sys.executable, "install.py")
         self.assertEqual(first, rules.read_bytes())
         self.command(sys.executable, "install.py", "doctor")
