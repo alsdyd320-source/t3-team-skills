@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.7.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.7.1 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.7.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.7.1 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
