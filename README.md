@@ -1,6 +1,6 @@
 # T3 Team Skills
 
-T3 Code에서 **작업 위임**과 **작업 위임 + 독립 리뷰**를 선택하고, 필요하면 **시각 비평**을 따로 추가한다. 이 저장소는 호스트 컴퓨터에 설치하는 세 스킬과 세션 관리 도구를 담고 있다. 같은 T3 서버에 다른 기기로 접속할 때는 서버에 한 번만 설치한다.
+T3 Code에서 **작업 위임**과 **작업 위임 + 독립 리뷰**를 선택하고, 필요하면 **시각 비평과 화면 결과의 독립 확인**을 따로 추가한다. 이 저장소는 호스트 컴퓨터에 설치하는 세 스킬과 세션 관리 도구를 담고 있다. 같은 T3 서버에 다른 기기로 접속할 때는 서버에 한 번만 설치한다.
 
 ## 다른 PC에 설치
 
@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.7.1 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.8.0 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.7.1 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.8.0 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -97,8 +97,8 @@ python3 ~/.local/share/t3-team/route.py feature --lead astra --catalog claudeAge
 | `$t3-team-check on` | 현재 대화에서 위임과 독립 리뷰 유지 |
 | `$t3-team status` | 현재 대화의 저장 상태 확인 |
 | `$t3-team off` | 현재 대화의 유지 모드 해제 |
-| `$t3-team-visual 카드 화면을 다듬어 줘` | 이번 작업에 시각 비평 추가 |
-| `$t3-team-visual on` · `off` · `status` | 현재 대화의 시각 비평만 켜기, 끄기, 확인 |
+| `$t3-team-visual 카드 화면을 다듬어 줘` | 이번 작업에 시각 비평과 독립 확인 추가 |
+| `$t3-team-visual on` · `off` · `status` | 현재 대화의 시각 비평과 독립 확인만 켜기, 끄기, 확인 |
 
 일회성 요청은 기존 유지 모드를 바꾸지 않는다. 스킬은 T3의 대화 ID를 이용하고 지침에 따라 모델이 위임한다. 모델 변경이나 대화 압축 후에는 status로 확인한다. 독립된 Git 작업의 빌더 상한은 기본 4명이고, 공유 작업 폴더는 한 번에 한 명만 수정한다. 지원되지 않는 모델은 자동 대체하지 않는다. Grok Bot은 사용하지 않는다.
 
@@ -109,14 +109,17 @@ python3 ~/.local/share/t3-team/route.py feature --lead astra --catalog claudeAge
 | Codex (Astra, Sol) | Sonnet | Astra | Fable 또는 Opus |
 | Claude (Fable, Opus, Sonnet) | Sol | Fable (리드가 Opus면 Opus) | Astra |
 
-### 시각 비평
+### 시각 비평과 독립 확인
 
-`$t3-team-visual`은 3D, 이미지, UI처럼 눈으로 평가하는 결과물에만 쓰는 추가 단계다. 기본은 꺼져 있고 `t3-team`, `t3-team-check`와 서로 켜거나 끄지 않는다. 독립 리뷰는 결함과 회귀를 찾고, 시각 비평은 보기에 자연스러운지를 묻는다. 서로 대신하지 않는다.
+`$t3-team-visual`은 3D, 이미지, UI처럼 눈으로 평가하는 결과물에만 쓰는 추가 단계다. 기본은 꺼져 있고 `t3-team`, `t3-team-check`와 서로 켜거나 끄지 않는다. 독립 리뷰는 코드에서 결함과 회귀를 찾고, 시각 비평은 보기에 자연스러운지를 묻고, 독립 확인은 화면에 나온 최종 결과를 다른 모델이 직접 찍어서 본다. 서로 대신하지 않는다.
 
-- 구현 → 비평 → 수정 → 같은 구도로 재비평 → 검사 순서다. check 모드가 함께 켜져 있으면 마지막에 독립 리뷰를 한다. 비평은 작업당 기본 두 번까지다.
+- 구현 → 비평 → 수정 → 같은 구도로 재비평 → 독립 확인 → 검사 순서다. check 모드가 함께 켜져 있으면 마지막에 독립 리뷰를 한다. 비평은 작업당 기본 두 번까지다.
 - 비평자는 Neon(Antigravity의 `gemini-4-neon`)이다. 작업에 필요한 이미지를 이 제공사로 보낸다. 리드의 결론과 측정 수치는 보내지 않고, 합격 기준이 맞는지도 함께 묻는다.
 - Neon을 쓸 수 없으면 다른 모델로 바꾸지 않는다. 직접 물어볼 수 있게 요청문과 이미지 경로를 준다.
-- 비평은 자문이다. 원인은 리드가 따로 확인하고, 사용자가 정한 기준과 충돌하면 사용자에게 묻는다. 절차는 [core/visual.md](core/visual.md)에 있다.
+- 비평은 자문이다. 원인은 리드가 따로 확인하고, 사용자가 정한 기준과 충돌하면 사용자에게 묻는다.
+- 비평은 리드가 고른 이미지에 대한 의견이라서, 리드가 보여 주지 않았거나 보고도 지나친 것은 걸러지지 않는다. 그래서 고친 뒤의 최종 상태를 작성자와 다른 계열의 새 에이전트(독립 리뷰와 같은 기준으로 고른다)가 **직접 실행하고 찍어서** 확인한다. 리드의 이미지, 결론, 수치, 비평 내용은 넘기지 않고 사용자의 요청 원문과 예시, 실행·촬영 방법만 넘긴다.
+- 확인자는 닿거나 겹치는 곳마다 그 부분만 크게 찍어, 앞뒤 관계와 뚫림·뜸·잘림을 곳마다 따지고 사용자의 예시와 요소별로 대조한다. 보고 원문은 요약 없이 사용자에게 전한다. 뚫림이나 겹침처럼 셀 수 있는 결함은 테스트나 측정으로 옮긴다. 작성자만 본 상태는 확인된 것으로 보고하지 않는다.
+- 독립 확인은 확인자가 프로젝트를 직접 실행하므로 비평보다 사용량이 많다. 최종 상태에 한 번, 고친 뒤 한 번까지다. 절차는 [core/visual.md](core/visual.md)에 있다.
 
 ### 한쪽 사용량 아끼기
 

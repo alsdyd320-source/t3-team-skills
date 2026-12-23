@@ -6,4 +6,4 @@ T3 Code에서만 적용한다. 하위 에이전트는 세션 모드를 상속하
 
 새 대화는 꺼진 상태다. 이어지는 작업에서 세션 모드를 모를 때(대화 압축, 모델 변경, 재시작 등)는 `python3 -I ~/.local/share/t3-team/session.py status`로 복구한다. 결과의 saved가 team 또는 check일 때만 `~/.local/share/t3-team/workflow.md`의 해당 모드를 적용한다. 상태를 확인하지 못하면 위임을 추측하지 않는다. 상위 권한과 프로젝트의 필수 검사는 항상 지킨다.
 
-`$t3-team-visual`은 눈으로 평가하는 결과물에 Neon의 시각 비평을 추가하는 별도 스킬이다. 위 두 스킬과 따로 켜고 끄며 구현 위임과 독립 검토의 설정을 바꾸지 않는다. 설정을 모르고 화면에 보이는 결과물을 다루는 작업이면 `python3 -I ~/.local/share/t3-team/visual.py status`로 확인한다. visual이 on일 때만 `~/.local/share/t3-team/visual.md`를 적용한다. 확인하지 못하면 꺼진 것으로 본다.
+`$t3-team-visual`은 눈으로 평가하는 결과물에 Neon의 시각 비평과 다른 계열 모델의 독립 확인을 추가하는 별도 스킬이다. 위 두 스킬과 따로 켜고 끄며 구현 위임과 독립 검토의 설정을 바꾸지 않는다. 설정을 모르고 화면에 보이는 결과물을 다루는 작업이면 `python3 -I ~/.local/share/t3-team/visual.py status`로 확인한다. visual이 on일 때만 `~/.local/share/t3-team/visual.md`를 적용한다. 확인하지 못하면 꺼진 것으로 본다.
