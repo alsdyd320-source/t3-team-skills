@@ -47,7 +47,7 @@ def pack(found):
 
 
 def files(homes):
-    for name in ("session.py", "route.py", "workflow.md", "visual.py", "visual.md"):
+    for name in ("session.py", "route.py", "workflow.md", "visual.py", "critic.py", "visual.md"):
         yield DATA / name, source("core/" + name), False
     for provider, base in places(homes):
         for skill in SKILLS:

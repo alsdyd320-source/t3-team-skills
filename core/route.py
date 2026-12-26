@@ -22,6 +22,7 @@ DEFAULT_CONFIG = {
     "providers": list(dict.fromkeys(provider for provider, _ in MODELS.values())),
     "models": {},
     "auto_update_models": True,
+    "neon_min_remaining": {"5h": 20, "weekly": 5},
 }
 
 
@@ -52,6 +53,11 @@ def validate_config(config):
             raise ValueError(f"models contains an unknown role: {role!r}.")
         if not isinstance(slug, str) or slug.split() != [slug]:
             raise ValueError(f"models.{role} must be a model ID string without spaces.")
+    defaults, minimum = DEFAULT_CONFIG["neon_min_remaining"], config["neon_min_remaining"]
+    if not isinstance(minimum, dict) or minimum.keys() - defaults.keys() or any(
+            type(value) is not int or not 0 <= value <= 100 for value in minimum.values()):
+        raise ValueError(f"neon_min_remaining must map {', '.join(defaults)} to a percentage from 0 to 100.")
+    config["neon_min_remaining"] = defaults | minimum
     return config
 
 
