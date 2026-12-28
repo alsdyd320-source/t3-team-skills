@@ -12,13 +12,32 @@ class Routing(unittest.TestCase):
     def test_opus_lead_keeps_its_own_decisions(self):
         for kind in ("complex", "risk"):
             for lead, available, model in (("opus", None, "claude-opus-5-6"),
-                                           ("opus", ["fable", "astra"], "claude-fable-5-2"),
-                                           ("sonnet", None, "claude-fable-5-2"),
+                                           ("sonnet", None, "claude-opus-5-6"),
                                            ("fable", None, "claude-fable-5-2")):
                 with self.subTest(kind=kind, lead=lead, available=available):
                     r = route(kind, lead=lead, available_models=available)
                     self.assertEqual(r["target"]["model"], model)
                     self.assertEqual(r["review"]["target"]["model"], "gpt-6.3-astra")
+
+    def test_fable_only_when_named(self):
+        fable = "claude-fable-5-2"
+        for kind in ("tiny", "repeat", "feature", "build", "complex", "risk", "docs"):
+            for lead in (None, "astra", "sol", "opus", "sonnet", "fable"):
+                for save in (None, "gpt", "claude"):
+                    for providers in (["codex", "claudeAgent", "antigravity"], ["claudeAgent"]):
+                        with self.subTest(kind=kind, lead=lead, save=save, providers=providers):
+                            r = route(kind, lead=lead, mode="check", save=save, config={"providers": providers})
+                            self.assertEqual(r["target"]["model"] == fable,
+                                             lead == "fable" and kind in ("complex", "risk"))
+                            self.assertNotEqual(r["review"]["target"]["model"], fable)
+        # Not as a stand-in either: without Opus a risky review of Codex work waits for the user.
+        r = route("risk", review_only=True, author="astra", available_models=["astra", "sonnet", "fable"])
+        self.assertIs(r["review"]["blocked"], True)
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("build", available_models=["fable", "sol"])
+        self.assertEqual(route("risk", worker="fable")["target"]["model"], fable)
+        self.assertEqual(route("risk", review_only=True, author="astra", reviewer="fable")
+                         ["review"]["target"]["model"], fable)
 
     def test_explicit_modes(self):
         for kind in ("tiny", "repeat", "feature", "build", "complex", "risk", "docs"):
@@ -149,7 +168,7 @@ class Routing(unittest.TestCase):
         r = route("complex", lead="fable", author="astra", mode="check")
         self.assertEqual(r["target"]["model"], "claude-fable-5-2")
         self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
-        self.assertEqual(r["review"]["target"]["model"], "claude-fable-5-2")
+        self.assertEqual(r["review"]["target"]["model"], "claude-opus-5-6")
         self.assertEqual(r["review"]["author"], "astra")
 
         r = route("feature", worker="sol", author="sonnet", review=True)
@@ -192,7 +211,7 @@ class Routing(unittest.TestCase):
                     self.assertEqual(r["target"]["model"], "gpt-6.3-astra")
                     self.assertEqual(r["target"]["options"], {"reasoningEffort": level})
                     self.assertEqual(r["review"]["author"], "astra")
-                    self.assertEqual(r["review"]["target"]["model"], "claude-fable-5-2")
+                    self.assertEqual(r["review"]["target"]["model"], "claude-opus-5-6")
                     self.assertEqual(r["review"]["target"]["options"], {"effort": "high"})
 
     def test_explicit_claude_lead_keeps_decisions(self):
@@ -309,8 +328,8 @@ class Routing(unittest.TestCase):
     def test_claude_only(self):
         config = {"providers": ["claudeAgent"]}
         for kind, worker, reviewer in (("feature", "sonnet", "opus"),
-                                       ("risk", "fable", "opus"),
-                                       ("complex", "fable", "opus")):
+                                       ("risk", "opus", "sonnet"),
+                                       ("complex", "opus", "sonnet")):
             with self.subTest(kind=kind):
                 r = route(kind, mode="check", config=config)
                 self.assertEqual(r["target"], route(kind, worker=worker)["target"])
@@ -352,7 +371,7 @@ class Routing(unittest.TestCase):
     def test_neon_author_is_reviewed_by_either_other_family(self):
         for providers, kind, slug in ((["antigravity", "claudeAgent"], "docs", "claude-sonnet-5-6"),
                                       (["claudeAgent"], "docs", "claude-sonnet-5-6"),
-                                      (["claudeAgent"], "risk", "claude-fable-5-2"),
+                                      (["claudeAgent"], "risk", "claude-opus-5-6"),
                                       (["codex", "claudeAgent"], "docs", "gpt-6.2-sol")):
             with self.subTest(providers=providers, kind=kind):
                 worker = None if "antigravity" in providers or kind != "docs" else "sonnet"
@@ -446,13 +465,12 @@ class Routing(unittest.TestCase):
         return tuple(part and part["target"]["model"] for part in (result, result.get("review")))
 
     def test_build(self):
-        astra, opus, fable = "gpt-6.3-astra", "claude-opus-5-6", "claude-fable-5-2"
+        astra, opus = "gpt-6.3-astra", "claude-opus-5-6"
         for lead, available, expected in (
             (None, None, (opus, astra)), ("astra", None, (opus, astra)), ("sol", None, (opus, astra)),
             ("fable", None, (astra, opus)), ("opus", None, (astra, opus)), ("sonnet", None, (astra, opus)),
-            ("astra", ["astra", "fable"], (astra, fable)),
-            ("fable", ["opus", "fable"], (opus, fable)),
-            ("astra", ["fable", "sol"], (fable, "gpt-6.2-sol")),
+            ("astra", ["opus", "sol"], (opus, "gpt-6.2-sol")),
+            ("fable", ["astra", "sonnet"], (astra, "claude-sonnet-5-6")),
         ):
             with self.subTest(lead=lead, available=available):
                 r = route("build", lead=lead, git=True, available_models=available)

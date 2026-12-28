@@ -104,7 +104,8 @@ class Catalog(unittest.TestCase):
         result = route("feature", mode="check", config=config,
                        catalog=["claudeAgent:claude-opus-5-10", "claudeAgent:claude-fable-6"])
         self.assertTrue(result["review"]["same_family"])
-        self.assertEqual(result["review"]["target"]["model"], "claude-fable-6")
+        # Sonnet is pinned to Opus's ID and Fable does not stand in by itself.
+        self.assertEqual(result["review"]["target"]["model"], "claude-opus-5-10")
 
     def test_show_config_sources(self):
         result = self.cli("--show-config", "--catalog", "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-9",

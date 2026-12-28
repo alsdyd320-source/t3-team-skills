@@ -22,7 +22,6 @@ DEFAULT_CONFIG = {
     "providers": list(dict.fromkeys(provider for provider, _ in MODELS.values())),
     "models": {},
     "auto_update_models": True,
-    "neon_min_remaining": {"5h": 20, "weekly": 5},
 }
 
 
@@ -53,11 +52,6 @@ def validate_config(config):
             raise ValueError(f"models contains an unknown role: {role!r}.")
         if not isinstance(slug, str) or slug.split() != [slug]:
             raise ValueError(f"models.{role} must be a model ID string without spaces.")
-    defaults, minimum = DEFAULT_CONFIG["neon_min_remaining"], config["neon_min_remaining"]
-    if not isinstance(minimum, dict) or minimum.keys() - defaults.keys() or any(
-            type(value) is not int or not 0 <= value <= 100 for value in minimum.values()):
-        raise ValueError(f"neon_min_remaining must map {', '.join(defaults)} to a percentage from 0 to 100.")
-    config["neon_min_remaining"] = defaults | minimum
     return config
 
 
@@ -211,16 +205,18 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
     serious = kind in ("risk", "complex")
     if not worker:
         # Prefer the lead's family for decisions and the other family for implementation.
+        # Fable is never an automatic choice: only as the lead, --worker or --reviewer.
         codex_lead = lead in (None, "astra", "sol")
         if serious:
-            candidates = (("astra", "fable", "opus") if codex_lead else
-                          ("opus", "fable", "astra") if lead == "opus" else ("fable", "astra", "opus"))
+            candidates = ("astra", "opus") if codex_lead else ("opus", "astra")
+            if lead == "fable":  # the user opened the conversation with it
+                candidates = ("fable", "astra", "opus")
         elif kind == "build":
-            candidates = ("opus", "astra", "fable") if codex_lead else ("astra", "opus", "fable")
+            candidates = ("opus", "astra") if codex_lead else ("astra", "opus")
         else:
             # The larger models only matter when available_models leaves out both Sonnet and Sol.
-            candidates = (("sonnet", "sol", "opus", "astra", "fable") if codex_lead
-                          else ("sol", "sonnet", "astra", "opus", "fable"))
+            candidates = (("sonnet", "sol", "opus", "astra") if codex_lead
+                          else ("sol", "sonnet", "astra", "opus"))
             if kind == "docs":
                 candidates = ("neon", *candidates)
         if not serious:  # stable sort: the saved family moves last, the rest keeps its order
@@ -268,8 +264,7 @@ def review_for(kind, author, review_level, config, enabled, reviewer=None, *, mo
                              "choose a reviewer or --worker/--author from another family.")
     else:
         orders = {"codex": ("astra", "sol") if serious else ("sol", "astra"),
-                  "claudeAgent": ("opus", "fable", "sonnet") if kind == "build" else
-                                 ("fable", "opus", "sonnet") if serious else ("sonnet", "opus", "fable")}
+                  "claudeAgent": ("opus", "sonnet") if serious else ("sonnet", "opus")}
         # Automatic high-risk cross-review stays with senior candidates.
         fallback = orders.pop(family, ())  # Neon has none: both remaining families are cross-family
         # Only Neon's work leaves two families here; then the saved one goes last.
