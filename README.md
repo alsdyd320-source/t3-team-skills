@@ -9,7 +9,7 @@ Git과 Python 3.10 이상이 필요하다. 공개 저장소라서 GitHub 로그�
 **Linux / macOS**
 
 ```bash
-git clone --branch v1.10.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.11.0 https://github.com/alsdyd320-source/t3-team-skills.git
 cd t3-team-skills
 python3 install.py
 python3 install.py doctor
@@ -18,7 +18,7 @@ python3 install.py doctor
 **Windows PowerShell**에서는 Python 3 런처 `py`를 사용한다.
 
 ```powershell
-git clone --branch v1.10.0 https://github.com/alsdyd320-source/t3-team-skills.git
+git clone --branch v1.11.0 https://github.com/alsdyd320-source/t3-team-skills.git
 Set-Location t3-team-skills
 py -3 install.py
 py -3 install.py doctor
@@ -93,6 +93,7 @@ python3 ~/.local/share/t3-team/route.py feature --lead astra --catalog claudeAge
 | --- | --- |
 | `$t3-team 필터 테스트를 추가해 줘` | 이번 작업을 위임하고 기본 검사 |
 | `$t3-team-check 검색을 수정해 줘` | 이번 작업에 독립 리뷰까지 추가 |
+| `$t3-team 메뉴 아이콘을 만들어 줘` | 이미지 제작을 Codex에 위임 |
 | `$t3-team on` | 현재 대화에서 위임 유지 |
 | `$t3-team-check on` | 현재 대화에서 위임과 독립 리뷰 유지 |
 | `$t3-team status` | 현재 대화의 저장 상태 확인 |
@@ -146,6 +147,18 @@ python3 ~/.local/share/t3-team/route.py feature --mode check --lead opus --save 
 기존 변경의 검토자만 추천받으려면 `python3 ~/.local/share/t3-team/route.py tiny --review-only --author sol`을 쓴다. 실제 작성자는 필수이며 빌더용 `--git`, `--pieces`, `--worker`, `--level`은 함께 쓸 수 없다. 고위험 작업의 교차 검토가 불가능하면 `review.blocked`가 참이다. 이때 리드는 완료를 보류한다. 후보가 전혀 없으면 검토 대상 모델도 출력되지 않는다.
 
 예를 들어 `python3 ~/.local/share/t3-team/route.py risk --lead astra --git`은 Astra high와 검토자 Opus high를 추천한다. `--worker`와 `--reviewer`는 작업자와 검토자를 직접 지정한다. 실제 작성자가 다르면 `--author`를 지정해 그 작성자를 기준으로 검토자를 고른다.
+
+### 이미지와 영상 제작
+
+Claude 계열에는 이미지 생성 모델이 없으므로, 아이콘·텍스처·일러스트 같은 비트맵 제작과 수정은 Claude 리드여도 Codex에 맡긴다.
+
+```bash
+python3 ~/.local/share/t3-team/route.py image --lead opus --save gpt
+```
+
+- Sol medium을 추천하고 `--worker astra`로 바꿀 수 있다. 대신할 계열이 없어 `--save gpt`여도 그대로다. Codex를 쓸 수 없으면 오류로 알린다. check 모드의 검토는 Claude 계열이 맡는다.
+- Codex의 내장 이미지 도구를 쓰므로 API 키가 필요 없다. 이미지 생성은 Codex 한도를 함께 쓰며 비슷한 작업보다 평균 3~5배 많이 소모한다([Codex 요금 안내](https://developers.openai.com/codex/pricing)). 무료 요금제의 Codex에는 이 기능이 없다.
+- 영상을 만드는 모델은 없다. [Sora는 2026년 9월에 종료](https://help.openai.com/en/articles/20001152-what-to-know-about-the-sora-discontinuation)됐다. 영상은 프로젝트의 엔진이나 코드로 연출해 녹화하는 구현 작업으로 다룬다. 절차는 [core/workflow.md](core/workflow.md)에 있다.
 
 ### 복잡한 구현과 모델 선택
 

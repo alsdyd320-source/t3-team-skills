@@ -14,7 +14,8 @@ MODELS = {
     "neon": ("antigravity", "gemini-4-neon"),
 }
 LEVELS = {"tiny": None, "repeat": "low", "feature": "medium",
-          "build": "high", "complex": "medium", "risk": "high", "docs": None}
+          "build": "high", "complex": "medium", "risk": "high", "docs": None, "image": "medium"}
+IMAGE_PROVIDER = "codex"  # the only provider here whose agents have a built-in image tool
 BUILDER_LIMIT = 4
 DEFAULT_CONFIG = {
     "max_parallel_builders": BUILDER_LIMIT,
@@ -213,6 +214,8 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
                 candidates = ("fable", "astra", "opus")
         elif kind == "build":
             candidates = ("opus", "astra") if codex_lead else ("astra", "opus")
+        elif kind == "image":  # no other family can stand in, so --save cannot move it
+            candidates = ("sol", "astra")
         else:
             # The larger models only matter when available_models leaves out both Sonnet and Sol.
             candidates = (("sonnet", "sol", "opus", "astra") if codex_lead
@@ -233,6 +236,8 @@ def route(kind, *, worker=None, author=None, lead=None, review=False, git=False,
                              f"and enabled models {enabled}.")
     else:
         require_enabled("Worker", worker, config, enabled)
+    if kind == "image" and MODELS[worker][0] != IMAGE_PROVIDER:
+        raise ValueError("이미지 제작은 내장 이미지 도구가 있는 Codex 계열(sol, astra)에만 맡깁니다.")
     if worker == "neon" and (kind != "docs" or level):
         raise ValueError("Neon은 문서 작성에만 작업자로 배정합니다. 추론 설정은 제공사에 맡깁니다.")
     if serious and worker in ("sol", "sonnet"):

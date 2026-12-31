@@ -40,7 +40,7 @@ class Routing(unittest.TestCase):
                          ["review"]["target"]["model"], fable)
 
     def test_explicit_modes(self):
-        for kind in ("tiny", "repeat", "feature", "build", "complex", "risk", "docs"):
+        for kind in ("tiny", "repeat", "feature", "build", "complex", "risk", "docs", "image"):
             with self.subTest(kind=kind):
                 self.assertNotIn("review", route(kind, mode="team"))
                 r = route(kind, mode="check")
@@ -48,6 +48,31 @@ class Routing(unittest.TestCase):
                 self.assertEqual(r["review"]["max_rounds"], 3)
                 self.assertNotEqual(r["review"]["target"]["providerInstanceId"],
                                     r["target"]["providerInstanceId"])
+
+    def test_images_stay_with_codex(self):
+        for lead in (None, "astra", "sol", "opus", "sonnet", "fable"):
+            for save in (None, "gpt", "claude"):
+                with self.subTest(lead=lead, save=save):
+                    r = route("image", lead=lead, save=save, mode="check")
+                    self.assertEqual(r["target"], {"providerInstanceId": "codex", "model": "gpt-6.2-sol",
+                                                   "options": {"reasoningEffort": "medium"}})
+                    self.assertEqual(r["review"]["target"]["providerInstanceId"], "claudeAgent")
+        self.assertNotIn("review", route("image"))
+        self.assertEqual(route("image", available_models=["astra", "opus"])["target"]["model"], "gpt-6.3-astra")
+        self.assertEqual(route("image", worker="astra", level="high")["target"],
+                         {"providerInstanceId": "codex", "model": "gpt-6.3-astra",
+                          "options": {"reasoningEffort": "high"}})
+
+    def test_images_have_no_stand_in(self):
+        for worker in ("sonnet", "opus", "fable", "neon"):
+            with self.subTest(worker=worker), self.assertRaisesRegex(ValueError, "Codex"):
+                route("image", worker=worker)
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("image", available_models=["sonnet", "opus", "neon"])
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("image", config={"providers": ["claudeAgent", "antigravity"]})
+        with self.assertRaisesRegex(ValueError, "No worker"):
+            route("image", reviewer="astra")  # a Codex reviewer leaves no cross-family builder
 
     def test_concurrency(self):
         for pieces in (1, 2, 3, 4, 8):
