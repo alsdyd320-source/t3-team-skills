@@ -156,7 +156,7 @@ Claude 계열에는 이미지 생성 모델이 없으므로, 아이콘·텍스�
 python3 ~/.local/share/t3-team/route.py image --lead opus --save gpt
 ```
 
-- Sol medium을 추천하고 `--worker astra`로 바꿀 수 있다. 대신할 계열이 없어 `--save gpt`여도 그대로다. Codex를 쓸 수 없으면 오류로 알린다. check 모드의 검토는 Claude 계열이 맡는다.
+- Sol medium을 추천하고 `--worker astra`로 바꿀 수 있다. 대신할 계열이 없어 `--save gpt`여도 그대로다. Codex를 쓸 수 없으면 오류로 알린다. check 모드에서는 Claude 계열이 검토하고, Claude를 쓸 수 없으면 다른 작업처럼 같은 계열이 검토한 사실을 표시한다.
 - Codex의 내장 이미지 도구를 쓰므로 API 키가 필요 없다. 이미지 생성은 Codex 한도를 함께 쓰며 비슷한 작업보다 평균 3~5배 많이 소모한다([Codex 요금 안내](https://developers.openai.com/codex/pricing)). 무료 요금제의 Codex에는 이 기능이 없다.
 - 영상을 만드는 모델은 없다. [Sora는 2026년 9월에 종료](https://help.openai.com/en/articles/20001152-what-to-know-about-the-sora-discontinuation)됐다. 영상은 프로젝트의 엔진이나 코드로 연출해 녹화하는 구현 작업으로 다룬다. 절차는 [core/workflow.md](core/workflow.md)에 있다.
 
